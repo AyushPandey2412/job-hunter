@@ -53,6 +53,10 @@ class FilterService {
     const description = `${title} ${snippet}`.toLowerCase();
     const locationText = this.locationText(job);
     const lowerLocation = locationText.toLowerCase();
+    const aiTitle = /\b(?:ai|gen(?:erative)? ai|llm|machine learning|mlops|python|fastapi|rag|langchain)\b/i.test(title);
+    const track = job.track === 'ai_python' || job.track === 'fullstack'
+      ? job.track
+      : aiTitle ? 'ai_python' : 'fullstack';
 
     const exp = this.checkExperience(title, snippet);
     if (!exp.allowed) return { matched: false, reason: `Excluded by experience: ${exp.reason}`, experienceLevel: exp.expLabel };
@@ -61,7 +65,20 @@ class FilterService {
       includesWord(title, term) && ['Senior', 'Lead', 'Staff', 'Principal', 'Architect', 'Manager', 'Director', 'Head', 'VP'].includes(term));
     if (rejectedRoleTerm) return { matched: false, reason: `Excluded senior role: ${rejectedRoleTerm}`, experienceLevel: exp.expLabel };
 
-    if (!profile.targetRoles.some(role => includesWord(title, role) || includesWord(description, role))) {
+    const blockedTitle = (profile.blockedTitleTerms || []).find(term => includesWord(title, term));
+    if (blockedTitle) return { matched: false, reason: `Excluded role: ${blockedTitle}`, experienceLevel: exp.expLabel };
+
+    const blockedAiRole = (profile.blockedAiRoles || []).find(term => includesPhrase(description, [term]));
+    if (blockedAiRole && !['research scientist', 'applied scientist'].includes(blockedAiRole)) {
+      return { matched: false, reason: `Excluded AI role: ${blockedAiRole}`, experienceLevel: exp.expLabel };
+    }
+    if (/research scientist|applied scientist/i.test(description) &&
+        /\b(?:ph\.?\s*d|doctorate|master'?s)\b.{0,60}\b(?:required|minimum|must have|mandatory)\b|\b(?:required|minimum|must have|mandatory)\b.{0,60}\b(?:ph\.?\s*d|doctorate|master'?s)\b/i.test(description)) {
+      return { matched: false, reason: 'Excluded AI research role requiring advanced degree', experienceLevel: exp.expLabel };
+    }
+
+    const targetRoles = track === 'ai_python' ? profile.aiTargetRoles || [] : profile.targetRoles;
+    if (!targetRoles.some(role => includesWord(title, role) || includesWord(description, role))) {
       return { matched: false, reason: 'Role outside target roles', experienceLevel: exp.expLabel };
     }
 
@@ -109,7 +126,8 @@ class FilterService {
       const posted = new Date(job.postedAt);
       if (!Number.isNaN(posted.getTime())) {
         const ageDays = (Date.now() - posted.getTime()) / 86400000;
-        if (ageDays > profile.freshnessDays) return { matched: false, reason: `Older than ${profile.freshnessDays} days`, experienceLevel: exp.expLabel };
+        const maxAgeHours = profile.freshness?.max_hours || profile.freshnessDays * 24;
+        if (ageDays * 24 > maxAgeHours) return { matched: false, reason: `Older than ${maxAgeHours / 24} days`, experienceLevel: exp.expLabel };
       }
     }
 
@@ -125,22 +143,40 @@ class FilterService {
       return { matched: false, reason: 'Salary clearly below 5 LPA', experienceLevel: exp.expLabel };
     }
 
-    const matchedSkills = profile.weightedKeywords.filter(keyword => includesWord(description, keyword));
+    const weightedKeywords = track === 'ai_python'
+      ? profile.aiWeightedKeywords || []
+      : profile.weightedKeywords;
+    const matchedSkills = weightedKeywords.filter(keyword => includesWord(description, keyword));
+    const skillGaps = track === 'ai_python'
+      ? (profile.skillsLearning || []).filter(skill => includesPhrase(description, [skill]) ||
+        (skill === 'LLM APIs' && /\b(?:llm|openai|anthropic)\b/i.test(description)) ||
+        (skill === 'prompt engineering' && /\bprompt(?:s|ing)?\b/i.test(description)))
+      : [];
     let score = 20;
-    if (profile.targetRoles.some(role => includesWord(title, role))) score += 25;
+    if (targetRoles.some(role => includesWord(title, role))) score += 25;
     if (normalizedLocation === 'India-remote' || ['Mumbai', 'Navi Mumbai', 'Thane'].includes(normalizedLocation)) score += 20;
     score += Math.min(35, matchedSkills.length * 5);
     if (exp.expLabel !== 'Experience not specified') score += 10;
     if (job.postedAt) score += 5;
     score = Math.min(100, score);
+    const confirmedMatches = (profile.confirmedSkills || []).filter(skill => includesWord(description, skill));
+    const combinedAiFit = track === 'ai_python' && confirmedMatches.some(skill =>
+      ['Node.js', 'React', 'TypeScript', 'Redis', 'PostgreSQL'].includes(skill)) &&
+      /\b(?:ai|llm|openai|generative|rag|langchain|python)\b/i.test(description);
+    const label = track === 'ai_python'
+      ? combinedAiFit ? 'best fit' : skillGaps.length > 2 ? 'stretch' : 'good fit'
+      : 'good fit';
 
     return {
       matched: true,
       score,
+      track,
+      label,
       isRemote,
       normalizedLocation,
       experienceLevel: exp.expLabel,
       matchedSkills,
+      skillGaps,
       reason: 'Meets search-only profile'
     };
   }
@@ -153,6 +189,9 @@ class FilterService {
     return {
       ...result,
       matchQuality: result.matched ? (result.score >= 70 ? 'strong' : 'possible') : 'excluded',
+      track: result.track,
+      label: result.label,
+      skillGaps: result.skillGaps || [],
       matchReasons: result.matched ? reasons : [result.reason],
       review: false
     };

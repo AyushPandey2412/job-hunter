@@ -57,3 +57,52 @@ const cases = [
 for (const [name, job, expected] of cases) {
   test(name, () => assert.equal(filter.evaluate(job).matched, expected));
 }
+
+const aiCases = [
+  ['Junior Python developer Mumbai passes', { title: 'Junior Python Developer', snippet: 'Python, FastAPI', location: 'Mumbai' }, true],
+  ['Python backend developer Thane passes', { title: 'Python Backend Developer', snippet: 'Django and PostgreSQL', location: 'Thane' }, true],
+  ['AI engineer India remote passes', { title: 'AI Engineer', snippet: 'LLM applications with Python', location: 'Remote India', isRemote: true }, true],
+  ['Junior ML engineer Mumbai passes', { title: 'Junior Machine Learning Engineer', snippet: 'Python, machine learning', location: 'Mumbai' }, true],
+  ['Generative AI developer Mumbai passes', { title: 'Generative AI Developer', snippet: 'OpenAI API and RAG', location: 'Mumbai' }, true],
+  ['AI integration engineer Mumbai passes', { title: 'AI Integration Engineer', snippet: 'REST APIs and LLM', location: 'Mumbai' }, true],
+  ['Node LLM role is best fit', { title: 'Node.js LLM Developer', snippet: 'Node.js, React, OpenAI API', location: 'Mumbai' }, true, 'best fit'],
+  ['Senior ML engineer rejected', { title: 'Senior Machine Learning Engineer', snippet: 'Python, 6+ years', location: 'Mumbai' }, false],
+  ['US-only AI remote rejected', { title: 'AI Engineer', snippet: 'Remote US only, LLM APIs', location: 'Remote US only', isRemote: true }, false],
+  ['PhD-required research scientist rejected', { title: 'Research Scientist', snippet: 'PhD required, machine learning', location: 'Mumbai' }, false],
+  ['Research scientist without advanced-degree requirement still excluded by role matching', { title: 'Research Scientist', snippet: 'Python research', location: 'Mumbai' }, false],
+  ['AI data entry rejected', { title: 'AI Data Entry Associate', snippet: 'Data entry', location: 'Mumbai' }, false],
+  ['AI trainer rejected', { title: 'AI Trainer', snippet: 'LLM training data', location: 'Mumbai' }, false],
+  ['Annotation work rejected', { title: 'AI Annotation Specialist', snippet: 'Data annotation gig', location: 'Mumbai' }, false],
+  ['AI role outside allowed city rejected', { title: 'AI Engineer', snippet: 'Python, LLM', location: 'Bengaluru' }, false],
+  ['AI stack with blocked Spring rejected', { title: 'AI Backend Engineer', snippet: 'Python, Spring Boot', location: 'Mumbai' }, false],
+  ['Python salary below floor rejected', { title: 'Junior Python Developer', snippet: 'FastAPI', location: 'Mumbai', salary: '4 LPA' }, false],
+  ['AI role older than seven days rejected', { title: 'AI Engineer', snippet: 'LLM APIs', location: 'Mumbai', postedAt: '2020-01-01T00:00:00.000Z' }, false]
+];
+
+for (const [name, job, expected, expectedLabel] of aiCases) {
+  test(`AI/Python: ${name}`, () => {
+    const result = filter.evaluate({ ...base, ...job, track: 'ai_python' });
+    assert.equal(result.matched, expected);
+    if (expectedLabel) assert.equal(result.label, expectedLabel);
+  });
+}
+
+test('AI/Python track records learning-skill gaps without claiming experience', () => {
+  const result = filter.assess({
+    ...base,
+    title: 'Junior Python Developer',
+    snippet: 'Python FastAPI, RAG and LangChain',
+    track: 'ai_python'
+  });
+  assert.equal(result.track, 'ai_python');
+  assert.ok(result.skillGaps.includes('Python'));
+  assert.ok(result.skillGaps.includes('FastAPI'));
+  assert.equal(result.experienceLevel, '0-3 years');
+});
+
+test('freshness tier configuration covers the 24-hour, three-day and seven-day windows', () => {
+  const profile = require('../config/profile.json');
+  assert.deepEqual(profile.freshness.tiers.map(tier => [tier.name, tier.hours]), [
+    ['24h', 24], ['3d', 72], ['7d', 168]
+  ]);
+});

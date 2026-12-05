@@ -1,4 +1,11 @@
 {
+  "tracks": ["fullstack", "ai_python"],
+  "confirmedSkills": [
+    "TypeScript", "JavaScript", "React", "Next.js", "Node.js", "Fastify", "Express",
+    "PostgreSQL", "Redis", "BullMQ", "AWS SQS", "REST APIs", "OAuth 2.0", "JWT",
+    "Amazon SP-API", "Razorpay", "Socket.IO", "Supabase", "Vercel"
+  ],
+  "skillsLearning": ["Python", "FastAPI", "LLM APIs", "RAG", "LangChain", "prompt engineering"],
   "locations": {
     "allowedOnsiteCities": ["Mumbai", "Navi Mumbai", "Thane"],
     "remoteAllowedPhrases": ["India", "APAC", "Asia", "Worldwide", "Anywhere", "Global"],
@@ -19,6 +26,19 @@
     "Logistics", "Product Engineer", "Founding Engineer", "SDE-1", "Software Engineer",
     "Software Development Engineer"
   ],
+  "aiTargetRoles": [
+    "AI Engineer", "Generative AI Developer", "Gen AI Developer", "LLM Developer",
+    "LLM Application Developer", "AI Full Stack Developer", "Python Developer",
+    "Python Backend Developer", "FastAPI Developer", "Django Developer", "Flask Developer",
+    "Machine Learning Engineer", "AI Integration Engineer", "AI Automation Engineer",
+    "AI Product Engineer", "RAG Developer", "LangChain Developer", "Chatbot Developer",
+    "AI Agent Developer", "MLOps"
+  ],
+  "blockedAiRoles": [
+    "data entry", "ai trainer", "annotation gig", "data annotation",
+    "research scientist", "applied scientist"
+  ],
+  "blockedTitleTerms": ["tester", "qa", "sdet", "selenium", "intern"],
   "blockedStacks": [
     "Java-only", "J2EE", "Spring", "Spring Boot", ".NET", "C#", "PHP-only",
     "SAP", "COBOL", "Testing-only", "QA-only"
@@ -29,9 +49,22 @@
     "rejectFeeCharging": true
   },
   "freshnessDays": 7,
+  "freshness": {
+    "tiers": [
+      { "name": "24h", "hours": 24 },
+      { "name": "3d", "hours": 72 },
+      { "name": "7d", "hours": 168 }
+    ],
+    "max_hours": 168
+  },
   "weightedKeywords": [
     "Node.js", "Next.js", "TypeScript", "React", "BullMQ", "Redis", "PostgreSQL",
     "AWS SQS", "SP-API", "Amazon seller", "CRM", "logistics", "shipping",
     "Razorpay", "payments", "e-commerce", "Socket.IO"
+  ],
+  "aiWeightedKeywords": [
+    "Python", "FastAPI", "LLM", "OpenAI", "RAG", "LangChain",
+    "vector database", "prompt engineering", "Node.js", "React",
+    "TypeScript", "Redis", "PostgreSQL"
   ]
 }
