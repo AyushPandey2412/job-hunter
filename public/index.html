@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Job Hunter AI • Autonomous Discovery & Outreach Engine</title>
+  <title>Job Hunter AI • Search & Discovery Engine</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -180,6 +180,33 @@
                   <span id="sortToggleText">DESC</span>
                 </button>
               </div>
+            </div>
+            <div class="select-group">
+              <label><i class="fa-solid fa-sitemap"></i> Source</label>
+              <select id="selectSource">
+                <option value="all">All Sources</option>
+              </select>
+            </div>
+            <div class="select-group">
+              <label><i class="fa-solid fa-chart-line"></i> Minimum Score</label>
+              <select id="selectMinScore">
+                <option value="">Any score</option>
+                <option value="60">60+</option>
+                <option value="75">75+</option>
+                <option value="90">90+</option>
+              </select>
+            </div>
+            <div class="select-group">
+              <label><i class="fa-solid fa-list-check"></i> Status</label>
+              <select id="selectStatus">
+                <option value="all">All Statuses</option>
+                <option value="new">New</option>
+                <option value="saved">Saved</option>
+                <option value="applied">Applied</option>
+                <option value="interview">Interview</option>
+                <option value="rejected">Reject</option>
+                <option value="ignored">Not Relevant</option>
+              </select>
             </div>
           </div>
 

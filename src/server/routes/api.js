@@ -80,6 +80,7 @@ router.get('/jobs', async (req, res) => {
       order,
       minScore, age, freshDays: preferences.get().freshDays,
       company: req.query.company, matchQuality: req.query.matchQuality,
+      source: req.query.source,
       cities: String(req.query.cities || '').split(',').filter(Boolean),
       workModes: String(req.query.workModes || '').split(',').filter(Boolean),
       salaryMin: req.query.salaryMin === undefined ? null : Number(req.query.salaryMin),

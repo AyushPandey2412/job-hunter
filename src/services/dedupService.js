@@ -11,7 +11,8 @@ class DedupService {
    * Generates a unique SHA-256 hash for a job
    */
   generateFingerprint(company, title, location, url) {
-    const raw = `${(company || '').toLowerCase().trim()}:${(title || '').toLowerCase().trim()}:${(location || '').toLowerCase().trim()}:${(url || '').trim()}`;
+    const normalize = value => (value || '').toLowerCase().replace(/\b(navi mumbai|greater mumbai)\b/g, 'mumbai').replace(/[^a-z0-9]+/g, ' ').trim();
+    const raw = `${normalize(company)}:${normalize(title)}:${normalize(location)}`;
     return crypto.createHash('sha256').update(raw).digest('hex');
   }
 

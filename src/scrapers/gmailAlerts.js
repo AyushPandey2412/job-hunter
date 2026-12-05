@@ -22,8 +22,16 @@ function decodeBody(payload) {
 
 function parseMessage(subject, body, source) {
   const text = cheerio.load(body.replace(/<[^>]+>/g, '\n')).text().replace(/[ \t]+\n/g, '\n');
-  const title = subject.replace(/^(job alert|jobs? for you|new jobs?|[\W]+)\s*/i, '').split(/ at | @ |\|/)[0].trim();
-  const company = (text.match(/(?:at|company)[: ]+([A-Za-z0-9 .&'-]{2,60})/i)?.[1] || 'Unknown').trim();
+  const heading = body.match(/<(?:h1|h2)[^>]*>([\s\S]*?)<\/(?:h1|h2)>/i)?.[1]?.replace(/<[^>]+>/g, '').trim();
+  const headingMatch = heading?.match(/^(.+?)\s+(?:at|@)\s+(.+)$/i);
+  const subjectTitle = subject
+    .replace(/^(naukri|linkedin|indeed|foundit|hirist|instahyre|wellfound|cutshort)[^:]*[:-]\s*/i, '')
+    .replace(/^(job alert|jobs? for you|new jobs?|[\W]+)\s*/i, '')
+    .split(/ at | @ |\|/)[0]
+    .trim();
+  const title = headingMatch?.[1] || subjectTitle;
+  const company = (headingMatch?.[2] ||
+    text.match(/(?:at|company)[: ]+([A-Za-z0-9 .&'-]{2,60})/i)?.[1] || 'Unknown').trim();
   const location = (text.match(/(?:location|place)[: ]+([A-Za-z0-9 ,\/-]{2,80})/i)?.[1] || 'India').trim();
   const salary = (text.match(/(?:salary|ctc)[: ]+([₹A-Za-z0-9 .,+/\\-]{2,30})/i)?.[1] || '').trim();
   const link = (body.match(/https?:\/\/[^"'<>\s]+/) || [])[0] || '';
@@ -31,6 +39,7 @@ function parseMessage(subject, body, source) {
 }
 
 module.exports = {
+  parseMessage,
   async fetchJobs() {
     const token = await getAccessToken();
     if (!token) return { modified: true, jobs: [], warnings: ['Gmail alert credentials not configured'] };

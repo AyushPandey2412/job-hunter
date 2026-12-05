@@ -22,6 +22,9 @@ const selectStack = document.getElementById('selectStack');
 const selectRole = document.getElementById('selectRole');
 const selectTier = document.getElementById('selectTier');
 const selectSort = document.getElementById('selectSort');
+const selectSource = document.getElementById('selectSource');
+const selectMinScore = document.getElementById('selectMinScore');
+const selectStatus = document.getElementById('selectStatus');
 const btnSortToggle = document.getElementById('btnSortToggle');
 const sortToggleIcon = document.getElementById('sortToggleIcon');
 const sortToggleText = document.getElementById('sortToggleText');
@@ -103,6 +106,9 @@ async function loadJobs() {
     const roleVal = selectRole ? selectRole.value : 'all';
     const tierVal = selectTier ? selectTier.value : 'all';
     const sortVal = selectSort ? selectSort.value : 'newest';
+    const sourceVal = selectSource ? selectSource.value : 'all';
+    const minScoreVal = selectMinScore ? selectMinScore.value : '';
+    const statusVal = selectStatus ? selectStatus.value : 'all';
 
     if (cityVal && cityVal !== 'all') {
       url += `&location=${encodeURIComponent(cityVal)}`;
@@ -119,6 +125,10 @@ async function loadJobs() {
     if (sortVal) {
       url += `&sortBy=${encodeURIComponent(sortVal)}`;
     }
+    if (sourceVal && sourceVal !== 'all') url += `&source=${encodeURIComponent(sourceVal)}`;
+    if (minScoreVal) url += `&minScore=${encodeURIComponent(minScoreVal)}`;
+    if (statusVal === 'saved') url += '&savedOnly=true';
+    else if (statusVal && statusVal !== 'all') url += `&status=${encodeURIComponent(statusVal)}`;
 
     // Status filter from chip (if applied or interview)
     if (currentView !== 'applied' && (currentFilter === 'applied' || currentFilter === 'interview')) {
@@ -136,6 +146,13 @@ async function loadJobs() {
     if (data.success) {
       document.getElementById('feedMessage').textContent = '';
       allJobs = data.jobs;
+      if (selectSource) {
+        const current = selectSource.value;
+        const sources = [...new Set(allJobs.map(job => job.source).filter(Boolean))].sort();
+        selectSource.innerHTML = '<option value="all">All Sources</option>' +
+          sources.map(source => `<option value="${escapeHtml(source)}">${escapeHtml(source)}</option>`).join('');
+        if (sources.includes(current)) selectSource.value = current;
+      }
       if (resultsCount) {
         resultsCount.textContent = `${allJobs.length} Jobs`;
       }
@@ -226,6 +243,18 @@ function initGrid() {
       { headerName: 'Track', colId: 'actions', minWidth: 150, sortable: false, filter: false, cellRenderer: p => {
         const button = document.createElement('button'); button.className = 'btn-apply'; button.textContent = p.data.status === 'applied' ? 'Applied ✓' : 'Mark applied';
         button.disabled = p.data.status === 'applied'; button.onclick = async () => { button.disabled = true; await updateStatus(p.data.id, 'applied'); button.disabled = p.data.status === 'applied'; }; return button;
+      } },
+      { headerName: 'Feedback', colId: 'feedback', minWidth: 150, sortable: false, filter: false, cellRenderer: p => {
+        const button = document.createElement('button');
+        button.className = 'btn-status';
+        button.textContent = p.data.status === 'ignored' ? 'Marked not relevant' : 'Mark not relevant';
+        button.disabled = p.data.status === 'ignored';
+        button.onclick = async () => {
+          button.disabled = true;
+          await updateStatus(p.data.id, 'ignored');
+          loadJobs();
+        };
+        return button;
       } }
     ]
   });
@@ -307,7 +336,7 @@ function setupEventListeners() {
   }
 
   // Dropdown Listeners
-  [selectCity, selectStack, selectRole, selectTier].forEach(el => {
+  [selectCity, selectStack, selectRole, selectTier, selectSource, selectMinScore, selectStatus].forEach(el => {
     if (el) {
       el.addEventListener('change', () => {
         if (el === selectCity) document.querySelectorAll('#quickCities option').forEach(option => { option.selected = false; });

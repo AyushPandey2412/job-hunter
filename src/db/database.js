@@ -215,7 +215,7 @@ const dbService = {
     return !!row;
   },
 
-  async getJobs({ limit = 50, offset = 0, status, search, remoteOnly, tier, location, stack, role, sortBy = 'newest', order, minScore, age, freshDays = 3, company, cities = [], workModes = [], salaryMin, salaryMax, salaryCurrency, salaryPeriod, includeUnknownSalary = true, savedOnly, matchQuality } = {}) {
+  async getJobs({ limit = 50, offset = 0, status, search, remoteOnly, tier, location, stack, role, sortBy = 'newest', order, minScore, age, freshDays = 3, company, cities = [], workModes = [], salaryMin, salaryMax, salaryCurrency, salaryPeriod, includeUnknownSalary = true, savedOnly, matchQuality, source } = {}) {
     let query = "SELECT * FROM jobs WHERE (match_quality != 'excluded' OR saved = 1 OR status != 'new') AND (availability != 'closed' OR saved = 1 OR status != 'new')";
     const params = [];
 
@@ -243,6 +243,10 @@ const dbService = {
     if (status && status !== 'all') {
       query += ' AND status = ?';
       params.push(status);
+    }
+    if (source && source !== 'all') {
+      query += ' AND LOWER(source) = LOWER(?)';
+      params.push(source);
     }
     if (remoteOnly) {
       query += ' AND is_remote = 1';

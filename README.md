@@ -19,7 +19,7 @@ See [deployment instructions](DEPLOYMENT.md). Vercel hosts the dashboard, Turso 
 - `npm run test:discord`: send a Discord test alert.
 - `npm run dev`: local development with automatic restart.
 
-The dashboard supports manual application tracking. It does not submit applications automatically.
+The dashboard is search-only. It does not submit applications automatically or send outreach.
 
 IBM and Amazon are scanned directly through their public career search feeds for India, with full descriptions and pagination (up to 5,000 listings per company per scan). Common titles such as Application Developer and Software Development Engineer map to the corresponding software role preferences. A source mentioning Java alongside React, Node or Python remains eligible unless the title specifically targets an excluded language. Jobs without stated experience are labeled as unknown.
 
