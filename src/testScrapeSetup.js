@@ -4,6 +4,7 @@ const scrape = require('../config/scrape.json');
 const profile = require('../config/profile.json');
 const { interpolate } = require('./scrape/adapters/browserAdapter');
 const { buildLoginUrls } = require('./scrape/login');
+const { parseArgs, runWithConcurrency } = require('./scrape/run');
 
 test('scrape config exposes the three configured keyword passes', () => {
   assert.deepEqual(scrape.passes.map(pass => pass.id), ['core', 'domain', 'wide']);
@@ -34,4 +35,27 @@ test('manual login opens configured sites in regular Chrome', () => {
   assert.equal(urls.length, 10);
   assert.ok(urls.some(url => url.startsWith('https://www.linkedin.com/jobs/')));
   assert.ok(urls.some(url => url.startsWith('https://www.naukri.com/')));
+});
+
+test('scrape worker count is limited to one through three', () => {
+  assert.equal(parseArgs([]).workers, 1);
+  assert.equal(parseArgs(['--workers=2']).workers, 2);
+  assert.equal(parseArgs(['--workers=3']).workers, 3);
+  assert.throws(() => parseArgs(['--workers=0']), /from 1 to 3/);
+  assert.throws(() => parseArgs(['--workers=4']), /from 1 to 3/);
+});
+
+test('site worker pool respects its concurrency limit and finishes each site once', async () => {
+  let active = 0;
+  let maximumActive = 0;
+  const completed = [];
+  await runWithConcurrency(['naukri', 'foundit', 'cutshort', 'instahyre'], 2, async site => {
+    active++;
+    maximumActive = Math.max(maximumActive, active);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    completed.push(site);
+    active--;
+  });
+  assert.equal(maximumActive, 2);
+  assert.deepEqual(completed.sort(), ['cutshort', 'foundit', 'instahyre', 'naukri']);
 });

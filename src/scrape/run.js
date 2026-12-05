@@ -13,6 +13,7 @@ const axios = require('axios');
 const outputDir = path.resolve('scrape-output');
 const statePath = path.join(outputDir, 'state.json');
 const lockPath = path.join(outputDir, 'scrape.lock');
+let stateWriteQueue = Promise.resolve();
 const atsTypes = new Set(['greenhouse', 'lever', 'ashby', 'workday']);
 const browserSiteIds = [
   'naukri', 'foundit', 'instahyre', 'wellfound', 'cutshort', 'hirist',
@@ -21,7 +22,7 @@ const browserSiteIds = [
 const apiSiteIds = ['hn', 'remotive', 'himalayas', 'remoteok', 'weworkremotely', 'jobicy'];
 
 function parseArgs(argv) {
-  const options = { passes: null, sites: null, pages: null, dryRun: false, resume: false };
+  const options = { passes: null, sites: null, pages: null, workers: 1, dryRun: false, resume: false };
   for (const arg of argv) {
     if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--resume') options.resume = true;
@@ -35,9 +36,31 @@ function parseArgs(argv) {
       const pages = Number(arg.slice(8));
       if (!Number.isInteger(pages) || pages < 1 || pages > 20) throw new Error('--pages must be an integer from 1 to 20');
       options.pages = pages;
+    } else if (arg.startsWith('--workers=')) {
+      const workers = Number(arg.slice(10));
+      if (!Number.isInteger(workers) || workers < 1 || workers > 3) throw new Error('--workers must be an integer from 1 to 3');
+      options.workers = workers;
     } else if (arg.startsWith('--')) throw new Error(`Unknown option: ${arg}`);
   }
   return options;
+}
+
+async function runWithConcurrency(items, concurrency, task) {
+  let nextIndex = 0;
+  let failure;
+  const workerCount = Math.min(concurrency, items.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (!failure) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      try {
+        await task(items[index], index);
+      } catch (error) {
+        failure = failure || error;
+      }
+    }
+  }));
+  if (failure) throw failure;
 }
 
 function randomBetween(min, max) {
@@ -48,11 +71,15 @@ async function pause(min, max) {
   await new Promise(resolve => setTimeout(resolve, randomBetween(min, max)));
 }
 
-async function saveState(state) {
-  await fs.mkdir(outputDir, { recursive: true });
-  const temporary = `${statePath}.${process.pid}.tmp`;
-  await fs.writeFile(temporary, JSON.stringify(state, null, 2), 'utf8');
-  await fs.rename(temporary, statePath);
+function saveState(state) {
+  const write = stateWriteQueue.then(async () => {
+    await fs.mkdir(outputDir, { recursive: true });
+    const temporary = `${statePath}.${process.pid}.tmp`;
+    await fs.writeFile(temporary, JSON.stringify(state, null, 2), 'utf8');
+    await fs.rename(temporary, statePath);
+  });
+  stateWriteQueue = write.catch(() => {});
+  return write;
 }
 
 async function acquireLock() {
@@ -141,6 +168,8 @@ function markdownReport(report) {
     '',
     `- Run ID: \`${report.runId}\``,
     `- Duration: ${report.durationSeconds}s`,
+    `- Site workers: ${report.options.workers || 1} (same-site searches remain sequential)`,
+    `- Live log: \`${report.liveLogPath || 'not recorded'}\``,
     `- Mode: ${report.options.dryRun ? 'dry run (no database writes)' : 'database saved'}`,
     `- Found: ${report.totalFound}; passed filter: ${report.totalPassed}; new: ${report.totalNew}`,
     '',
@@ -326,6 +355,7 @@ async function main(argv = process.argv.slice(2)) {
       if (!argv.some(arg => arg.startsWith('--site='))) selectedSites = siteSelection({ ...options, sites: savedOptions.sites || null });
       if (!argv.some(arg => arg.startsWith('--pass='))) selectedPasses = savedOptions.passes || [1, 2, 3];
       if (!argv.some(arg => arg.startsWith('--pages='))) options.pages = savedOptions.pages || null;
+      if (!argv.some(arg => arg.startsWith('--workers='))) options.workers = savedOptions.workers || options.workers;
       options.dryRun = savedOptions.dryRun === true || options.dryRun;
       state.options = { ...savedOptions, ...options, sites: options.sites || savedOptions.sites || null, passes: selectedPasses };
     } else {
@@ -343,6 +373,25 @@ async function main(argv = process.argv.slice(2)) {
         totalNew: 0
       };
     }
+    const safeRunId = state.runId.replace(/[^a-zA-Z0-9_-]/g, '-');
+    const liveLogPath = path.join(outputDir, `live-${safeRunId}.log`);
+    if (options.resume) {
+      await fs.appendFile(liveLogPath, `\n${new Date().toISOString()} Resuming ${state.runId}\n`, 'utf8');
+    } else {
+      await fs.writeFile(liveLogPath, `${new Date().toISOString()} Started ${state.runId}\n`, 'utf8');
+    }
+    let liveLogQueue = Promise.resolve();
+    const logProgress = message => {
+      const line = `${new Date().toISOString()} ${message}\n`;
+      console.log(line.trimEnd());
+      const write = liveLogQueue.then(() => fs.appendFile(liveLogPath, line, 'utf8'));
+      liveLogQueue = write.catch(error => {
+        process.stderr.write(`[scrape-log] Unable to write live log: ${error.message}\n`);
+      });
+      return write;
+    };
+    console.log(`Live log: ${path.relative(process.cwd(), liveLogPath)}`);
+    await logProgress(`[run] started; workers=${options.workers}; passes=${selectedPasses.join(',')}; sites=${[...selectedSites].join(',')}`);
     const completed = new Set(state.completed);
 
     if (!options.dryRun) {
@@ -359,7 +408,8 @@ async function main(argv = process.argv.slice(2)) {
       catch (error) { state.browserError = error.message; console.error(`[browser] Unable to launch Chrome: ${error.message}`); }
     }
 
-    const runCandidate = async (raw, siteId, passId, stats) => {
+    let candidateQueue = Promise.resolve();
+    const processCandidate = async (raw, siteId, passId, stats) => {
       stats.found++;
       state.totalFound++;
       const job = normalizeJob(raw, siteId);
@@ -399,6 +449,11 @@ async function main(argv = process.argv.slice(2)) {
         state.totalNew++;
       }
     };
+    const runCandidate = (raw, siteId, passId, stats) => {
+      const task = candidateQueue.then(() => processCandidate(raw, siteId, passId, stats));
+      candidateQueue = task.catch(() => {});
+      return task;
+    };
 
     const addSkipped = (site, pass, reason) => {
       const action = /google sign-in rejected/i.test(reason)
@@ -424,6 +479,17 @@ async function main(argv = process.argv.slice(2)) {
       return detailBudgets.get(key);
     };
     let lastBrowserSite = '';
+    let browserStartQueue = Promise.resolve();
+    const waitForBrowserStart = siteId => {
+      const scheduled = browserStartQueue.then(async () => {
+        if (lastBrowserSite && lastBrowserSite !== siteId) {
+          await pause(config.delaysMs.siteMin, config.delaysMs.siteMax);
+        }
+        lastBrowserSite = siteId;
+      });
+      browserStartQueue = scheduled.catch(() => {});
+      return scheduled;
+    };
 
     const processBrowserTask = async ({ siteId, pass, keyword, location, pageNumber, adapter, company, force = false }) => {
       const passId = pass.id;
@@ -439,6 +505,7 @@ async function main(argv = process.argv.slice(2)) {
         completed.add(key);
         if (!state.completed.includes(key)) state.completed.push(key);
         await saveState(state);
+        await logProgress(`[${passId}/${siteId}] skipped: ${siteBlocked.get(siteId)}`);
         return;
       }
       if (!context) {
@@ -448,10 +515,13 @@ async function main(argv = process.argv.slice(2)) {
         completed.add(key);
         state.completed.push(key);
         await saveState(state);
+        await logProgress(`[${passId}/${siteId}] skipped: ${reason}`);
         return;
       }
-      if (lastBrowserSite && lastBrowserSite !== siteId) await pause(config.delaysMs.siteMin, config.delaysMs.siteMax);
-      lastBrowserSite = siteId;
+      const before = { found: stats.found, passed: stats.passed, new: stats.new };
+      const searchStarted = Date.now();
+      await logProgress(`[${passId}/${siteId}] search started: "${keyword}" | ${location} | page ${pageNumber}`);
+      await waitForBrowserStart(siteId);
       const page = await context.newPage();
       try {
         const result = company
@@ -489,31 +559,32 @@ async function main(argv = process.argv.slice(2)) {
       completed.add(key);
       state.completed.push(key);
       await saveState(state);
+      await logProgress(`[${passId}/${siteId}] search finished: "${keyword}" | ${location} | page ${pageNumber} | found ${stats.found - before.found}, passed ${stats.passed - before.passed}, new ${stats.new - before.new}, errors ${stats.errors.length} | ${Math.round((Date.now() - searchStarted) / 1000)}s`);
       await pause(config.delaysMs.actionMin, config.delaysMs.actionMax);
     };
 
     for (const passNumber of selectedPasses) {
       const pass = config.passes[passNumber - 1];
-      console.log(`\n=== Pass ${passNumber}: ${pass.name} (${pass.freshnessDays}d search window) ===`);
-      for (const siteId of selectedSites) {
+      await logProgress(`\n=== Pass ${passNumber}: ${pass.name} (${pass.freshnessDays}d search window) ===`);
+      const processSite = async siteId => {
         const siteConfig = config.sites[siteId];
-        if (!siteConfig?.enabled) continue;
-        if (siteId === 'company_careers') continue;
+        if (!siteConfig?.enabled || siteId === 'company_careers') return;
         if ((browserSiteIds.includes(siteId) || siteId === 'company_careers') && !context) {
           const stats = ensureStats(state, pass.id, siteId);
           const reason = `Chrome unavailable: ${state.browserError || 'launch failed'}`;
           if (!stats.errors.includes(reason)) stats.errors.push(reason);
           if (!state.skipped.some(item => item.site === siteId && item.reason === reason)) addSkipped(siteId, pass.id, reason);
           stats.empty = stats.found === 0;
-          console.log(`${siteId}: skipped (${reason})`);
-          continue;
+          await logProgress(`[${pass.id}/${siteId}] skipped: ${reason}`);
+          return;
         }
-        if (['linkedin', 'indeed'].includes(siteId) && process.env.RAPIDAPI_KEY) continue;
+        if (['linkedin', 'indeed'].includes(siteId) && process.env.RAPIDAPI_KEY) return;
         if (siteId === 'jsearch' && !process.env.RAPIDAPI_KEY) {
           const stats = ensureStats(state, pass.id, siteId);
           stats.errors.push('RAPIDAPI_KEY not configured');
           addSkipped(siteId, pass.id, 'RAPIDAPI_KEY not configured');
-          continue;
+          await logProgress(`[${pass.id}/${siteId}] skipped: RAPIDAPI_KEY not configured`);
+          return;
         }
 
         if (browserSiteIds.includes(siteId)) {
@@ -536,8 +607,8 @@ async function main(argv = process.argv.slice(2)) {
           }
           const stats = ensureStats(state, pass.id, siteId);
           stats.empty = stats.found === 0;
-          console.log(`${siteId}: ${stats.found} found, ${stats.passed} passed, ${stats.new} new${stats.empty ? ', no results' : ''}`);
-          continue;
+          await logProgress(`[${pass.id}/${siteId}] site summary: ${stats.found} found, ${stats.passed} passed, ${stats.new} new${stats.empty ? ', no results' : ''}`);
+          return;
         }
 
         if (siteConfig.type === 'api') {
@@ -549,10 +620,13 @@ async function main(argv = process.argv.slice(2)) {
             for (const location of locationSet) {
               const key = makeTaskKey(pass.id, siteId, keyword, location, 1);
               if (completed.has(key)) continue;
+              const before = { found: stats.found, passed: stats.passed, new: stats.new };
+              const searchStarted = Date.now();
+              let fetched = 0;
+              await logProgress(`[${pass.id}/${siteId}] search started: "${keyword}" | ${location}`);
               try {
-                const results = siteId === 'jsearch'
-                  ? await publicFeeds.fetch(siteId, keyword, location)
-                  : await publicFeeds.fetch(siteId, keyword, location);
+                const results = await publicFeeds.fetch(siteId, keyword, location);
+                fetched = results.length;
                 const maxJobs = siteConfig.maxJobsPerPass || config.maxJobsPerSitePerPass;
                 for (const job of results.slice(0, Math.max(0, maxJobs - stats.found))) {
                   if (siteId === 'jsearch' && options.sites?.some(site => ['linkedin', 'indeed'].includes(site)) &&
@@ -572,16 +646,18 @@ async function main(argv = process.argv.slice(2)) {
               completed.add(key);
               state.completed.push(key);
               await saveState(state);
+              await logProgress(`[${pass.id}/${siteId}] search finished: "${keyword}" | ${location} | fetched ${fetched}, found ${stats.found - before.found}, passed ${stats.passed - before.passed}, new ${stats.new - before.new}, errors ${stats.errors.length} | ${Math.round((Date.now() - searchStarted) / 1000)}s`);
               await pause(config.delaysMs.actionMin, config.delaysMs.actionMax);
             }
           }
           stats.empty = stats.found === 0;
-          console.log(`${siteId}: ${stats.found} found, ${stats.passed} passed, ${stats.new} new${stats.empty ? ', no results' : ''}`);
+          await logProgress(`[${pass.id}/${siteId}] site summary: ${stats.found} found, ${stats.passed} passed, ${stats.new} new${stats.empty ? ', no results' : ''}`);
         }
-      }
+      };
+      await runWithConcurrency([...selectedSites], options.workers, processSite);
       const passStats = state.passes[pass.id]?.sites || {};
       const empty = Object.entries(passStats).filter(([, stats]) => stats.empty).map(([site]) => site);
-      console.log(`Pass ${passNumber} complete: ${Object.values(passStats).reduce((sum, stats) => sum + stats.new, 0)} new; sites returning nothing: ${empty.join(', ') || 'none'}`);
+      await logProgress(`Pass ${passNumber} complete: ${Object.values(passStats).reduce((sum, stats) => sum + stats.new, 0)} new; sites returning nothing: ${empty.join(', ') || 'none'}`);
       await saveState(state);
     }
 
@@ -644,6 +720,7 @@ async function main(argv = process.argv.slice(2)) {
       startedAt: state.startedAt,
       completedAt: new Date().toISOString(),
       durationSeconds: Math.round((Date.now() - started) / 1000),
+      liveLogPath: path.relative(process.cwd(), liveLogPath),
       options,
       passes: state.passes,
       rejections: state.rejections,
@@ -670,9 +747,10 @@ async function main(argv = process.argv.slice(2)) {
     await fs.writeFile(path.join(outputDir, 'last-report.json'), JSON.stringify(report, null, 2), 'utf8');
     state.completedAt = report.completedAt;
     await saveState(state);
-    console.log(`\nRun complete: ${report.totalFound} found, ${report.totalPassed} passed, ${report.totalNew} new.`);
+    await logProgress(`Run complete: ${report.totalFound} found, ${report.totalPassed} passed, ${report.totalNew} new.`);
     console.log(`Report: scrape-output/report-${new Date().toISOString().slice(0, 10)}.md`);
     console.log(`CSV: scrape-output/jobs-${stamp}.csv`);
+    console.log(`Live log: ${report.liveLogPath}`);
     return report;
   } finally {
     if (context) await context.close();
@@ -690,4 +768,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, parseArgs, normalizeJob, filterScrapedJob, fingerprint, parsePosted, rejectionCategory, markdownReport };
+module.exports = { main, parseArgs, runWithConcurrency, normalizeJob, filterScrapedJob, fingerprint, parsePosted, rejectionCategory, markdownReport };

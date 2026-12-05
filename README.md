@@ -40,11 +40,18 @@ Options are passed after `--`:
 npm run scrape -- --pass=1
 npm run scrape -- --site=naukri,foundit
 npm run scrape -- --pages=5
+npm run scrape -- --workers=2
 npm run scrape -- --dry-run
 npm run scrape -- --resume
 ```
 
-`--dry-run` writes CSV/report/state output but does not touch the database or send Discord alerts. Normal runs use Turso when configured, otherwise the local SQLite database. CSV backups, selector screenshots, progress state and Markdown reports are written under ignored `scrape-output/`. `npm run scrape:report` prints the last saved report.
+`--workers=2` runs searches for up to two different sites at once (maximum 3). Searches for the same site remain sequential, and the three passes remain in order. Keep in mind that higher concurrency may increase account-restriction or rate-limit risk. The single-run lock still prevents starting a second scraper process against the same profile/state.
+
+The terminal shows timestamped per-search progress as it runs. A per-run live log is also written to `scrape-output/live-<run-id>.log`; while the scraper is running, follow it from another PowerShell window with `Get-Content .\scrape-output\live-<run-id>.log -Wait`. When finished, `npm run scrape:report` prints the saved report.
+
+Each pass searches its configured keywords and local/India-remote locations, reads browser listings or public feeds, normalizes job details, applies the strict profile filters, scores eligible jobs, and deduplicates matching roles across sites and passes. Accepted jobs are saved to Turso when configured or local SQLite otherwise, with CSV and Markdown/JSON report backups. A Discord digest is sent only when configured and includes new jobs scoring 60 or higher. `--dry-run` writes CSV/report/state output but does not touch the database or send Discord alerts.
+
+CSV backups, selector screenshots, progress state and Markdown reports are written under ignored `scrape-output/`.
 
 Site URL templates and card selectors live in `config/scrape.json`. If a site reports `adapter broken`, inspect its screenshot in `scrape-output/debug/`, update that site's selector entries, then rerun it with `npm run scrape -- --site=<site-id>`. Fixture tests live in `src/testScrapeAdapters.js` and `test-fixtures/scrape/`.
 
