@@ -1,0 +1,24 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const scrape = require('../config/scrape.json');
+const profile = require('../config/profile.json');
+const { interpolate } = require('./scrape/adapters/browserAdapter');
+
+test('scrape config exposes the three configured keyword passes', () => {
+  assert.deepEqual(scrape.passes.map(pass => pass.id), ['core', 'domain', 'wide']);
+  assert.equal(scrape.passes.length, 3);
+  assert.equal(scrape.maxPagesPerQuery, 3);
+});
+
+test('browser site templates interpolate query, location and page', () => {
+  const url = interpolate(scrape.sites.naukri.urlTemplate, 'node.js developer', 'Navi Mumbai', 2, 14);
+  assert.match(url, /node\.js%20developer/);
+  assert.match(url, /navi-mumbai/);
+  assert.match(url, /pageNo=2/);
+  assert.match(url, /jobAge=14/);
+});
+
+test('scrape reuses strict profile location rules', () => {
+  assert.deepEqual(profile.locations.allowedOnsiteCities, ['Mumbai', 'Navi Mumbai', 'Thane']);
+  assert.equal(profile.freshnessDays, 7);
+});
