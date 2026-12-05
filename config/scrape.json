@@ -45,7 +45,10 @@
     "instahyre": {
       "enabled": true, "type": "browser", "loginRequired": true,
       "remoteIndiaQuery": true,
-      "urlTemplate": "https://www.instahyre.com/candidate/opportunities/?search={query}&location={location}&page={page}",
+      "urlTemplate": "https://www.instahyre.com/candidate/opportunities/",
+      "searchInput": "input[placeholder*='skills or title']",
+      "searchButton": "button:has-text('Search')",
+      "searchQueryTemplate": "{query}",
       "selectors": { "card": ".opportunity-card, .employer-info, [class*='opportunity'] article", "title": ".job-title, h2, h3", "company": ".company-name, .employer-name", "location": ".location, [class*='location']", "experience": ".experience, [class*='experience']", "salary": ".salary, [class*='salary']", "posted": ".posted, [class*='date']", "link": "a[href*='job'], a[href*='opportunit']", "description": ".job-description" }
     },
     "wellfound": {
@@ -57,8 +60,12 @@
     "cutshort": {
       "enabled": true, "type": "browser", "loginRequired": true,
       "remoteIndiaQuery": true,
-      "urlTemplate": "https://cutshort.io/jobs?search={query}&location={location}&page={page}",
-      "selectors": { "card": "[data-testid*='job'], article, [class*='JobCard']", "title": "a[href*='/job'], h2, h3", "company": "[class*='company']", "location": "[class*='location']", "experience": "[class*='experience']", "salary": "[class*='salary']", "posted": "time, [class*='posted']", "link": "a[href*='/job']", "description": "[class*='description']" }
+      "urlTemplate": "https://cutshort.io/jobs",
+      "searchInput": "input[placeholder*='Search for jobs']",
+      "searchButton": "button:has-text('Search')",
+      "searchQueryTemplate": "{query} jobs in {location}",
+      "maxPagesPerQuery": 1,
+      "selectors": { "card": "div:has(> div > div > h3 > a[href*='/job/'])", "title": "h3 a[href*='/job/']", "company": "a[href*='/company/']", "location": "", "experience": "", "salary": "", "posted": "", "link": "a[href*='/job/']", "description": "" }
     },
     "hirist": {
       "enabled": true, "type": "browser", "loginRequired": true,

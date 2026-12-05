@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../config/scrape.json');
-const { inspectGate, parseFixture } = require('./scrape/adapters/browserAdapter');
+const { inspectGate, isNoResultsPage, parseFixture } = require('./scrape/adapters/browserAdapter');
 const feeds = require('./scrape/adapters/publicFeeds');
 
 const browserSites = [
@@ -94,4 +94,11 @@ test('Google sign-in blocks are identified and are not bypassed', async () => {
     locator: () => ({ innerText: async () => 'This browser or app may not be secure' })
   };
   assert.equal(await inspectGate(page), 'Google sign-in rejected this automated browser');
+});
+
+test('explicit empty search results are not reported as broken selectors', async () => {
+  const page = text => ({ locator: () => ({ innerText: async () => text }) });
+  assert.equal(await isNoResultsPage(page('Sorry no result found for node.js developer')), true);
+  assert.equal(await isNoResultsPage(page('Search Results 0')), true);
+  assert.equal(await isNoResultsPage(page('')), false);
 });

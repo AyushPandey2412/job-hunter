@@ -134,6 +134,11 @@ async function inspectGate(page) {
   return '';
 }
 
+async function isNoResultsPage(page) {
+  const body = (await page.locator('body').innerText().catch(() => '')).slice(0, 12000);
+  return /(?:sorry[,!\s]*)?no results?(?:\s+(?:found|available|to show))?\b|no matching (?:jobs|results)\b|no jobs found|search results?\s*[:\-]?\s*0\b/i.test(body);
+}
+
 async function screenshotDebug(page, site) {
   const directory = path.resolve('scrape-output/debug');
   await fs.mkdir(directory, { recursive: true });
@@ -176,14 +181,19 @@ function createBrowserAdapter(siteId) {
       }
       if (site.searchInput) {
         const searchField = page.locator(site.searchInput);
-        await searchField.fill(`${keyword} in ${location}`);
+        const searchQuery = interpolate(site.searchQueryTemplate || '{query} in {location}', keyword, location, pageNumber, freshnessDays, site.pageSize);
+        await searchField.fill(searchQuery);
         await randomDelay();
-        await searchField.press('Enter');
-        try {
-          await page.getByRole('button', { name: 'Clear search' })
-            .waitFor({ state: 'visible', timeout: config.timeouts.selectorMs });
-        } catch (error) {
-          if (error.name !== 'TimeoutError') throw error;
+        if (site.searchButton) {
+          await page.locator(site.searchButton).click();
+        } else {
+          await searchField.press('Enter');
+          try {
+            await page.getByRole('button', { name: 'Clear search' })
+              .waitFor({ state: 'visible', timeout: config.timeouts.selectorMs });
+          } catch (error) {
+            if (error.name !== 'TimeoutError') throw error;
+          }
         }
       }
       try {
@@ -203,7 +213,7 @@ function createBrowserAdapter(siteId) {
         let locationText = await selectorText(card, selector.location);
         let experience = await selectorText(card, selector.experience);
         let salary = await selectorText(card, selector.salary);
-        const postedDate = await selectorText(card, selector.posted);
+        let postedDate = await selectorText(card, selector.posted);
         const link = await selectorLink(card, selector.link, page.url());
         let snippet = await selectorText(card, selector.description);
         if (!title || !link) continue;
@@ -220,6 +230,7 @@ function createBrowserAdapter(siteId) {
               if (!locationText) locationText = detailJob?.location || await selectorText(detail, selector.location);
               if (!experience) experience = detailJob?.experience || await selectorText(detail, selector.experience);
               if (!salary) salary = detailJob?.salary || await selectorText(detail, selector.salary);
+              if (!postedDate) postedDate = detailJob?.postedDate || await selectorText(detail, selector.posted);
               if (!snippet) snippet = detailJob?.snippet || await selectorText(detail, selector.description);
             }
           } finally {
@@ -231,6 +242,7 @@ function createBrowserAdapter(siteId) {
       }
 
       if (count === 0 && structured.length === 0) {
+        if (await isNoResultsPage(page)) return { jobs: [], pageUrl: url };
         console.warn(`adapter broken: ${siteId}`);
         await screenshotDebug(page, siteId);
         return { jobs: [], skipped: 'Broken selector: no cards or structured listings', pageUrl: url };
@@ -299,4 +311,4 @@ function createBrowserAdapter(siteId) {
   };
 }
 
-module.exports = { createBrowserAdapter, collectStructured, fromStructured, inspectGate, interpolate, parseFixture };
+module.exports = { createBrowserAdapter, collectStructured, fromStructured, inspectGate, interpolate, isNoResultsPage, parseFixture };
