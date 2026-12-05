@@ -1,6 +1,7 @@
 require('dotenv').config();
 const path = require('path');
 const companies = require('./companies');
+const profile = require('../../config/profile.json');
 
 module.exports = {
   port: parseInt(process.env.PORT, 10) || 3000,
@@ -52,5 +53,6 @@ module.exports = {
   },
 
   // Companies directory
-  companies
+  companies,
+  profile
 };

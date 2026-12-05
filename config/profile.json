@@ -1,0 +1,37 @@
+{
+  "locations": {
+    "allowedOnsiteCities": ["Mumbai", "Navi Mumbai", "Thane"],
+    "remoteAllowedPhrases": ["India", "APAC", "Asia", "Worldwide", "Anywhere", "Global"],
+    "remoteRejectedPhrases": [
+      "US only", "USA", "United States", "Canada", "UK", "United Kingdom",
+      "Europe", "European Union", "EU", "EMEA", "LATAM", "Americas",
+      "Australia", "must be authorized to work", "authorized to work",
+      "visa sponsorship required", "US work authorization", "timezone"
+    ]
+  },
+  "experience": {
+    "maximumYears": 3,
+    "rejectedTerms": ["Senior", "Lead", "Staff", "Principal", "Architect", "Manager", "Director", "Head", "VP", "4+ years", "5+ years", "6+ years"]
+  },
+  "targetRoles": [
+    "Full Stack", "Frontend", "React", "Next.js", "Backend", "Node.js", "MERN",
+    "CRM Developer", "Integration Engineer", "E-commerce", "Ecommerce",
+    "Logistics", "Product Engineer", "Founding Engineer", "SDE-1", "Software Engineer",
+    "Software Development Engineer"
+  ],
+  "blockedStacks": [
+    "Java-only", "J2EE", "Spring", "Spring Boot", ".NET", "C#", "PHP-only",
+    "SAP", "COBOL", "Testing-only", "QA-only"
+  ],
+  "salary": {
+    "minimumLpa": 5,
+    "rejectUnpaid": true,
+    "rejectFeeCharging": true
+  },
+  "freshnessDays": 7,
+  "weightedKeywords": [
+    "Node.js", "Next.js", "TypeScript", "React", "BullMQ", "Redis", "PostgreSQL",
+    "AWS SQS", "SP-API", "Amazon seller", "CRM", "logistics", "shipping",
+    "Razorpay", "payments", "e-commerce", "Socket.IO"
+  ]
+}
