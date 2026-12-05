@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "JobHunter Listing Export",
+  "version": "1.0.0",
+  "description": "Manually export the open job listing as a CSV for JobHunter's strict importer.",
+  "permissions": ["activeTab", "scripting"],
+  "action": {
+    "default_title": "Export this job listing",
+    "default_popup": "popup.html"
+  }
+}

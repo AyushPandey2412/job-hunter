@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JobHunter Listing Export</title>
+  <style>
+    body { width: 280px; margin: 0; padding: 16px; background: #111827; color: #f9fafb; font: 14px system-ui, sans-serif; }
+    button { width: 100%; padding: 10px; border: 0; border-radius: 6px; background: #2563eb; color: white; font: inherit; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: default; }
+    #status { min-height: 36px; margin: 12px 0 0; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <button id="export">Export open listing to CSV</button>
+  <p id="status" role="status" aria-live="polite">Reads the current page only; no page actions or network requests.</p>
+  <script src="popup.js"></script>
+</body>
+</html>

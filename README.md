@@ -65,6 +65,10 @@ The dashboard offers freshness, best-fit, AI/Python and rejected-listing views. 
 
 The CSV importer expects headers such as `Role`, `Company`, `Location`, `Salary`, `Why it fits`, `Job link`, `Source`, `Posted date`, `Fit score`, and `Experience`. It applies the same profile filters, scores, freshness metadata and deduplication before inserting; rejected rows are counted and not imported.
 
+### Optional manual Chrome export
+
+For a listing the scraper does not cover, open its job detail page, enable Developer mode on Chrome's Extensions page, and choose **Load unpacked** with the `browser-extension/` folder. Click the extension action on the visible listing to download a one-row CSV, review it, then import it with `npm run import:jobs -- <csv-path>`. The extension uses only `activeTab` and `scripting` permissions, reads the current page on demand, and makes no network requests or portal actions.
+
 ### Limits and risks
 
 - Search is read-only. The scraper never clicks apply/save/follow/connect/message controls and does not send email.
