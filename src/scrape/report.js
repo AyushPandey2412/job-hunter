@@ -3,7 +3,7 @@ const path = require('node:path');
 const { markdownReport } = require('./run');
 
 async function main() {
-  const file = path.resolve('scrape-output/last-report.json');
+  const file = path.resolve(process.env.SCRAPE_OUTPUT_DIR || 'scrape-output', 'last-report.json');
   let report;
   try { report = JSON.parse(await fs.readFile(file, 'utf8')); }
   catch (error) {

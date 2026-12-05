@@ -6,9 +6,11 @@ const { interpolate, interpolateSearchText } = require('./scrape/adapters/browse
 const { buildLoginUrls } = require('./scrape/login');
 const { parseArgs, runWithConcurrency } = require('./scrape/run');
 
-test('scrape config exposes the three configured keyword passes', () => {
-  assert.deepEqual(scrape.passes.map(pass => pass.id), ['core', 'domain', 'wide']);
-  assert.equal(scrape.passes.length, 3);
+test('scrape config exposes four keyword passes and three freshness buckets', () => {
+  assert.deepEqual(scrape.passes.map(pass => pass.id), ['core', 'domain', 'wide', 'ai_python']);
+  assert.equal(scrape.passes.length, 4);
+  assert.deepEqual(scrape.tiers.map(tier => tier.name), ['24h', '3d', '7d']);
+  assert.equal(scrape.passes.find(pass => pass.id === 'wide').searchDays, 14);
   assert.equal(scrape.maxPagesPerQuery, 3);
 });
 
@@ -51,6 +53,14 @@ test('scrape worker count is limited to one through three', () => {
   assert.equal(parseArgs(['--workers=3']).workers, 3);
   assert.throws(() => parseArgs(['--workers=0']), /from 1 to 3/);
   assert.throws(() => parseArgs(['--workers=4']), /from 1 to 3/);
+});
+
+test('tier and pass CLI options validate against configuration', () => {
+  assert.deepEqual(parseArgs(['--tier=24h']).tiers, ['24h']);
+  assert.deepEqual(parseArgs(['--tiers=24h,3d,7d']).tiers, ['24h', '3d', '7d']);
+  assert.deepEqual(parseArgs(['--pass=4']).passes, [4]);
+  assert.throws(() => parseArgs(['--tier=30d']), /must contain/);
+  assert.throws(() => parseArgs(['--pass=5']), /from 1 to 4/);
 });
 
 test('site worker pool respects its concurrency limit and finishes each site once', async () => {

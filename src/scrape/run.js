@@ -3,14 +3,16 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const config = require('../../config/scrape.json');
+const profile = require('../../config/profile.json');
 const filter = require('../services/filterService');
 const companies = require('../../config/companies.json');
 const { openBrowser } = require('./browser');
 const { createBrowserAdapter } = require('./adapters/browserAdapter');
 const publicFeeds = require('./adapters/publicFeeds');
+const freshness = require('../services/freshness');
 const axios = require('axios');
 
-const outputDir = path.resolve('scrape-output');
+const outputDir = path.resolve(process.env.SCRAPE_OUTPUT_DIR || 'scrape-output');
 const statePath = path.join(outputDir, 'state.json');
 const lockPath = path.join(outputDir, 'scrape.lock');
 let stateWriteQueue = Promise.resolve();
@@ -22,14 +24,23 @@ const browserSiteIds = [
 const apiSiteIds = ['hn', 'remotive', 'himalayas', 'remoteok', 'weworkremotely', 'jobicy'];
 
 function parseArgs(argv) {
-  const options = { passes: null, sites: null, pages: null, workers: 1, dryRun: false, resume: false };
+  const options = { passes: null, tiers: null, sites: null, pages: null, workers: 1, dryRun: false, resume: false };
   for (const arg of argv) {
     if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--resume') options.resume = true;
     else if (arg.startsWith('--pass=')) {
       const selected = arg.slice(7).split(',').map(Number);
-      if (selected.some(value => ![1, 2, 3].includes(value))) throw new Error('--pass must be 1, 2, or 3');
+      if (selected.some(value => !Number.isInteger(value) || value < 1 || value > config.passes.length)) {
+        throw new Error(`--pass must be an integer from 1 to ${config.passes.length}`);
+      }
       options.passes = [...new Set(selected)];
+    } else if (arg.startsWith('--tier=') || arg.startsWith('--tiers=')) {
+      const selected = arg.slice(arg.indexOf('=') + 1).split(',').map(value => value.trim());
+      const allowed = config.tiers.map(tier => tier.name);
+      if (!selected.length || selected.some(value => !allowed.includes(value))) {
+        throw new Error(`--tier/--tiers must contain ${allowed.join(', ')}`);
+      }
+      options.tiers = [...new Set(selected)];
     } else if (arg.startsWith('--site=')) {
       options.sites = arg.slice(7).split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
     } else if (arg.startsWith('--pages=')) {
@@ -115,20 +126,7 @@ function fingerprint(job) {
 }
 
 function parsePosted(value) {
-  if (!value) return null;
-  const text = String(value).trim();
-  const relative = text.match(/(\d+)\s*(minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w)\s*(?:ago)?/i);
-  if (relative) {
-    const unit = relative[2].toLowerCase();
-    const units = { minute: 60000, minutes: 60000, min: 60000, mins: 60000, m: 60000,
-      hour: 3600000, hours: 3600000, hr: 3600000, hrs: 3600000, h: 3600000,
-      day: 86400000, days: 86400000, d: 86400000, week: 604800000, weeks: 604800000, w: 604800000 };
-    return new Date(Date.now() - Number(relative[1]) * units[unit]).toISOString();
-  }
-  if (/^today$/i.test(text)) return new Date().toISOString();
-  if (/^yesterday$/i.test(text)) return new Date(Date.now() - 86400000).toISOString();
-  const date = new Date(text);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  return freshness.parsePostedDate(value);
 }
 
 function rejectionCategory(reason) {
@@ -154,10 +152,12 @@ function csvEscape(value) {
 
 function buildCsv(jobs) {
   const columns = ['Found date', 'Scrape run ID', 'Source', 'Other sources', 'Company', 'Title', 'Location',
-    'Work type', 'Experience', 'Salary', 'Posted date', 'Score', 'Why it fits', 'Job URL'];
+    'Work type', 'Experience', 'Salary', 'Posted date', 'Estimated posted date', 'Freshness', 'Track', 'Fit label',
+    'Skill gaps', 'Score', 'Why it fits', 'Job URL'];
   return [columns.join(','), ...jobs.map(job => [
     new Date().toISOString(), job.runId || '', job.source, (job.otherSources || []).join('; '), job.company, job.title,
-    job.location, job.workType, job.experience, job.salary, job.postedDate, job.score,
+    job.location, job.workType, job.experience, job.salary, job.postedDate, job.postedEstimated ? 'yes' : 'no',
+    job.freshnessBucket, job.track, job.label, (job.skillGaps || []).join('; '), job.score,
     (job.reasons || []).join('; '), job.url
   ].map(csvEscape).join(','))].join('\r\n');
 }
@@ -190,7 +190,7 @@ function markdownReport(report) {
   if (!report.topJobs.length) lines.push('No jobs passed the strict profile in this run.');
   else {
     for (const [index, job] of report.topJobs.entries()) {
-      lines.push(`${index + 1}. **[${job.title}](${job.url})** — ${job.company}; ${job.location}; ${job.salary || 'salary not reported'}; score ${job.score}/100. ${job.reasons.join('; ')}`);
+      lines.push(`${index + 1}. **[${job.title}](${job.url})** — ${job.company}; ${job.location}; ${job.salary || 'salary not reported'}; ${job.freshnessBucket || 'date unknown'}; ${job.track || 'fullstack'} / ${job.label || 'good fit'}; score ${job.score}/100. ${job.reasons.join('; ')}${job.skillGaps?.length ? `; learning gaps: ${job.skillGaps.join(', ')}` : ''}`);
     }
   }
   lines.push('', '## Skipped sites', '');
@@ -198,8 +198,22 @@ function markdownReport(report) {
   else for (const item of report.skipped) {
     lines.push(`- **${item.site}** (${item.pass || 'company careers'}): ${item.reason}. ${item.action}`);
   }
-  lines.push('', 'Top-20 location safety check: each listed job has passed the strict remote/location filter.');
+  const locationSafety = report.topJobsLocationSafe === undefined
+    ? 'NOT CHECKED (legacy report)'
+    : report.topJobsLocationSafe ? 'PASS' : 'FAIL — inspect and fix the location filter before using this report.';
+  lines.push('', `Top-20 location safety check: ${locationSafety}`);
   return lines.join('\n');
+}
+
+function topJobsLocationSafety(jobs) {
+  const allowedCities = profile.locations.allowedOnsiteCities || [];
+  return jobs.every(job => {
+    const location = job.normalizedLocation || '';
+    if (location === 'India-remote' || allowedCities.includes(location)) return true;
+    if (allowedCities.some(city => String(job.location || '').toLowerCase().includes(city.toLowerCase()))) return true;
+    const assessment = filter.assess({ ...job, postedAt: job.postedDate || job.postedAt });
+    return assessment.matched && assessment.normalizedLocation === 'India-remote';
+  });
 }
 
 function newStats() {
@@ -217,6 +231,10 @@ function makeTaskKey(passId, siteId, keyword, location, page) {
 }
 
 function normalizeJob(raw, siteId) {
+  const firstSeenAt = raw.firstSeenAt || new Date().toISOString();
+  const parsedPostedDate = parsePosted(raw.postedDate || raw.postedAt || raw.datePosted);
+  const postedEstimated = raw.postedEstimated === true || !parsedPostedDate;
+  const postedDate = parsedPostedDate || firstSeenAt;
   return {
     source: raw.source || siteId,
     company: String(raw.company || '').trim(),
@@ -225,7 +243,11 @@ function normalizeJob(raw, siteId) {
     workType: String(raw.workType || raw.workplaceType || (raw.isRemote ? 'remote' : '')).trim(),
     experience: String(raw.experience || raw.requiredQualifications || '').trim(),
     salary: String(raw.salary || '').trim(),
-    postedDate: parsePosted(raw.postedDate || raw.postedAt || raw.datePosted),
+    postedDate,
+    postedEstimated,
+    firstSeenAt,
+    freshnessBucket: freshness.freshnessBucket(postedDate),
+    track: raw.track,
     url: String(raw.url || raw.link || '').trim(),
     snippet: String(raw.snippet || raw.description || '').replace(/\s+/g, ' ').slice(0, 600)
   };
@@ -241,10 +263,12 @@ function filterScrapedJob(job) {
 }
 
 async function findStored(db, job, key) {
-  const exact = await db.db.prepare('SELECT id, fingerprint, job_url FROM jobs WHERE fingerprint = ? OR job_url = ? LIMIT 1')
+  const exact = await db.db.prepare(`SELECT id, fingerprint, job_url, posted_at, first_seen_at,
+    posted_estimated, freshness_bucket FROM jobs WHERE fingerprint = ? OR job_url = ? LIMIT 1`)
     .get(key, job.url);
   if (exact) return exact;
-  const rows = await db.db.prepare('SELECT id, fingerprint, job_url, company_name, title, location FROM jobs WHERE LOWER(company_name) = LOWER(?) AND LOWER(title) = LOWER(?)')
+  const rows = await db.db.prepare(`SELECT id, fingerprint, job_url, company_name, title, location,
+    posted_at, first_seen_at, posted_estimated, freshness_bucket FROM jobs WHERE LOWER(company_name) = LOWER(?) AND LOWER(title) = LOWER(?)`)
     .all(job.company, job.title);
   return rows.find(row => normalizeText(row.location) === normalizeText(job.location)) || null;
 }
@@ -254,9 +278,13 @@ function scoreJob(candidate, raw, evalResult) {
     ...candidate,
     score: evalResult.score || 0,
     reasons: evalResult.matchReasons || [],
+    track: evalResult.track || candidate.track || 'fullstack',
+    label: evalResult.label || candidate.label || 'good fit',
+    skillGaps: evalResult.skillGaps || [],
     otherSources: [candidate.source],
     sourceLinks: [{ source: candidate.source, url: candidate.url }],
     isRemote: evalResult.isRemote,
+    normalizedLocation: evalResult.normalizedLocation || '',
     experienceLevel: evalResult.experienceLevel
   };
   if (raw.otherSources) result.otherSources = [...new Set([candidate.source, ...raw.otherSources])];
@@ -295,7 +323,14 @@ async function persistJobs(db, state) {
     let jobId;
     if (old) {
       jobId = old.id;
-      await db.db.prepare('UPDATE jobs SET scrape_run_id = ? WHERE id = ?').run(state.runId, jobId);
+      await db.db.prepare(`UPDATE jobs SET scrape_run_id=?, posted_at=COALESCE(?,posted_at),
+        freshness_bucket=?, posted_estimated=?, first_seen_at=COALESCE(first_seen_at,?),
+        track=?, fit_label=?, skill_gaps=?, match_score=?, match_quality=?, match_reasons=?
+        WHERE id=?`).run(
+        state.runId, job.postedDate, job.freshnessBucket, job.postedEstimated ? 1 : 0,
+        job.firstSeenAt, job.track || 'fullstack', job.label || 'good fit',
+        JSON.stringify(job.skillGaps || []), job.score, job.score >= 70 ? 'strong' : 'possible',
+        JSON.stringify(job.reasons || []), jobId);
     } else {
       const added = await db.insertJob({
         fingerprint: job.fingerprint, company: job.company, title: job.title, location: job.location,
@@ -303,7 +338,9 @@ async function persistJobs(db, state) {
         techStack: job.skills, experienceLevel: job.experienceLevel || job.experience || 'Experience not specified',
         salary: job.salary, snippet: job.snippet, matchScore: job.score, status: 'new',
         postedAt: job.postedDate, matchQuality: job.score >= 70 ? 'strong' : 'possible',
-        matchReasons: job.reasons, detailsComplete: !!job.snippet
+        matchReasons: job.reasons, detailsComplete: !!job.snippet,
+        postedEstimated: job.postedEstimated, freshnessBucket: job.freshnessBucket,
+        firstSeenAt: job.firstSeenAt, track: job.track, label: job.label, skillGaps: job.skillGaps
       });
       const stored = await db.db.prepare('SELECT id, job_url FROM jobs WHERE fingerprint = ? OR job_url = ? LIMIT 1')
         .get(job.fingerprint, job.url);
@@ -334,7 +371,8 @@ function siteSelection(options) {
 async function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
   let selectedSites = siteSelection(options);
-  let selectedPasses = options.passes || [1, 2, 3];
+  let selectedPasses = options.passes || config.passes.map((_pass, index) => index + 1);
+  let selectedTiers = options.tiers || config.tiers.map(tier => tier.name);
   await fs.mkdir(outputDir, { recursive: true });
   const lock = await acquireLock();
   let context;
@@ -353,10 +391,13 @@ async function main(argv = process.argv.slice(2)) {
       if (state.completedAt) throw new Error('The saved scrape run is complete; start a new run without --resume');
       const savedOptions = state.options || {};
       if (!argv.some(arg => arg.startsWith('--site='))) selectedSites = siteSelection({ ...options, sites: savedOptions.sites || null });
-      if (!argv.some(arg => arg.startsWith('--pass='))) selectedPasses = savedOptions.passes || [1, 2, 3];
+      if (!argv.some(arg => arg.startsWith('--pass='))) selectedPasses = savedOptions.passes || config.passes.map((_pass, index) => index + 1);
+      if (!argv.some(arg => arg.startsWith('--tier=') || arg.startsWith('--tiers='))) selectedTiers = savedOptions.tiers || config.tiers.map(tier => tier.name);
       if (!argv.some(arg => arg.startsWith('--pages='))) options.pages = savedOptions.pages || null;
       if (!argv.some(arg => arg.startsWith('--workers='))) options.workers = savedOptions.workers || options.workers;
       options.dryRun = savedOptions.dryRun === true || options.dryRun;
+      options.tiers = selectedTiers;
+      options.passes = selectedPasses;
       state.options = { ...savedOptions, ...options, sites: options.sites || savedOptions.sites || null, passes: selectedPasses };
     } else {
       state = {
@@ -373,6 +414,9 @@ async function main(argv = process.argv.slice(2)) {
         totalNew: 0
       };
     }
+    options.passes = selectedPasses;
+    options.tiers = selectedTiers;
+    state.options = { ...state.options, ...options, passes: selectedPasses, tiers: selectedTiers };
     const safeRunId = state.runId.replace(/[^a-zA-Z0-9_-]/g, '-');
     const liveLogPath = path.join(outputDir, `live-${safeRunId}.log`);
     if (options.resume) {
@@ -391,12 +435,13 @@ async function main(argv = process.argv.slice(2)) {
       return write;
     };
     console.log(`Live log: ${path.relative(process.cwd(), liveLogPath)}`);
-    await logProgress(`[run] started; workers=${options.workers}; passes=${selectedPasses.join(',')}; sites=${[...selectedSites].join(',')}`);
+    await logProgress(`[run] started; workers=${options.workers}; tiers=${selectedTiers.join(',')}; passes=${selectedPasses.join(',')}; sites=${[...selectedSites].join(',')}`);
     const completed = new Set(state.completed);
 
     if (!options.dryRun) {
       db = require('../db/database');
       await db.ready;
+      await db.recomputeFreshness();
       await db.db.prepare('INSERT OR IGNORE INTO scrape_runs (id, started_at, options_json) VALUES (?, ?, ?)')
         .run(state.runId, state.startedAt, JSON.stringify(options));
     }
@@ -414,18 +459,31 @@ async function main(argv = process.argv.slice(2)) {
       state.totalFound++;
       const job = normalizeJob(raw, siteId);
       if (!job.company || !job.title || !job.url) {
-        state.rejections['Missing company, title or URL'] = (state.rejections['Missing company, title or URL'] || 0) + 1;
+        const reason = 'Missing company, title or URL';
+        state.rejections[reason] = (state.rejections[reason] || 0) + 1;
+        if (db) await db.recordJobRejection({ runId: state.runId, source: siteId, ...job, reason });
         return;
+      }
+      const key = fingerprint(job);
+      const stored = db ? await findStored(db, job, key) : null;
+      if (job.postedEstimated && stored) {
+        job.postedDate = stored.posted_at || stored.first_seen_at || job.firstSeenAt;
+        job.firstSeenAt = stored.first_seen_at || job.firstSeenAt;
+        job.postedEstimated = !!stored.posted_estimated;
+        job.freshnessBucket = freshness.freshnessBucket(job.postedDate) || stored.freshness_bucket || 'expired';
       }
       const evaluation = filterScrapedJob(job);
       if (!evaluation.matched) {
         const category = rejectionCategory(evaluation.reason || 'Other');
         state.rejections[category] = (state.rejections[category] || 0) + 1;
+        if (db) await db.recordJobRejection({
+          runId: state.runId, source: siteId, ...job,
+          reason: evaluation.reason || 'Other'
+        });
         return;
       }
       stats.passed++;
       state.totalPassed++;
-      const key = fingerprint(job);
       const previous = state.jobs[key];
       if (previous) {
         stats.duplicates++;
@@ -437,14 +495,12 @@ async function main(argv = process.argv.slice(2)) {
         if (previous.source === 'jsearch' && !job.source.startsWith('jsearch')) previous.url = job.url;
         return;
       }
-      let exists = false;
-      if (db) exists = !!await findStored(db, job, key);
       const candidate = scoreJob({ ...job, fingerprint: key }, raw, evaluation);
       candidate.pass = passId;
-      candidate.isNew = !exists;
+      candidate.isNew = !stored;
       candidate.skills = evaluation.matchedSkills || [];
       state.jobs[key] = candidate;
-      if (!exists) {
+      if (!stored) {
         stats.new++;
         state.totalNew++;
       }
@@ -480,6 +536,7 @@ async function main(argv = process.argv.slice(2)) {
     };
     let lastBrowserSite = '';
     let browserStartQueue = Promise.resolve();
+    const apiResultCache = new Map();
     const waitForBrowserStart = siteId => {
       const scheduled = browserStartQueue.then(async () => {
         if (lastBrowserSite && lastBrowserSite !== siteId) {
@@ -563,9 +620,18 @@ async function main(argv = process.argv.slice(2)) {
       await pause(config.delaysMs.actionMin, config.delaysMs.actionMax);
     };
 
-    for (const passNumber of selectedPasses) {
-      const pass = config.passes[passNumber - 1];
-      await logProgress(`\n=== Pass ${passNumber}: ${pass.name} (${pass.freshnessDays}d search window) ===`);
+    for (const tierName of selectedTiers) {
+      const tier = config.tiers.find(item => item.name === tierName);
+      await logProgress(`\n=== Freshness tier ${tier.name}: last ${tier.hours}h ===`);
+      for (const passNumber of selectedPasses) {
+      const configuredPass = config.passes[passNumber - 1];
+      const pass = {
+        ...configuredPass,
+        id: `${tier.name}-${configuredPass.id}`,
+        freshnessDays: tier.name === '7d' ? configuredPass.searchDays || tier.days : tier.days,
+        tier: tier.name
+      };
+      await logProgress(`\n=== Pass ${passNumber}: ${pass.name} (${tier.days}d search window) ===`);
       const processSite = async siteId => {
         const siteConfig = config.sites[siteId];
         if (!siteConfig?.enabled || siteId === 'company_careers') return;
@@ -625,15 +691,26 @@ async function main(argv = process.argv.slice(2)) {
               let fetched = 0;
               await logProgress(`[${pass.id}/${siteId}] search started: "${keyword}" | ${location}`);
               try {
-                const results = await publicFeeds.fetch(siteId, keyword, location);
-                fetched = results.length;
+                const searchWindow = siteId === 'jsearch'
+                  ? pass.freshnessDays > 7 ? 'month' : 'week'
+                  : 'all';
+                const cacheKey = [siteId, searchWindow, keyword, location].join('|');
+                if (!apiResultCache.has(cacheKey)) {
+                  apiResultCache.set(cacheKey, await publicFeeds.fetch(siteId, keyword, location, { searchDays: pass.freshnessDays }));
+                }
+                const results = apiResultCache.get(cacheKey);
+                const tierResults = results.filter(job => {
+                  const bucket = normalizeJob(job, siteId).freshnessBucket;
+                  return bucket === tier.name || tier.name === '7d' && bucket === 'expired';
+                });
+                fetched = tierResults.length;
                 const maxJobs = siteConfig.maxJobsPerPass || config.maxJobsPerSitePerPass;
-                for (const job of results.slice(0, Math.max(0, maxJobs - stats.found))) {
+                for (const job of tierResults.slice(0, Math.max(0, maxJobs - stats.found))) {
                   if (siteId === 'jsearch' && options.sites?.some(site => ['linkedin', 'indeed'].includes(site)) &&
                       !options.sites.includes(String(job.source || '').toLowerCase())) continue;
                   await runCandidate(job, siteId, pass.id, stats);
                 }
-                if (!results.length) stats.empty = true;
+                if (!tierResults.length) stats.empty = true;
               } catch (error) {
                 stats.errors.push(error.response?.status === 429 ? 'HTTP 429' : error.message);
                 const reason = error.response?.status === 429 ? 'HTTP 429' : error.message;
@@ -657,12 +734,26 @@ async function main(argv = process.argv.slice(2)) {
       await runWithConcurrency([...selectedSites], options.workers, processSite);
       const passStats = state.passes[pass.id]?.sites || {};
       const empty = Object.entries(passStats).filter(([, stats]) => stats.empty).map(([site]) => site);
-      await logProgress(`Pass ${passNumber} complete: ${Object.values(passStats).reduce((sum, stats) => sum + stats.new, 0)} new; sites returning nothing: ${empty.join(', ') || 'none'}`);
+      await logProgress(`Pass ${passNumber} (${tier.name}) complete: ${Object.values(passStats).reduce((sum, stats) => sum + stats.new, 0)} new; sites returning nothing: ${empty.join(', ') || 'none'}`);
       await saveState(state);
+      }
+      const tierPasses = Object.entries(state.passes)
+        .filter(([passId]) => passId.startsWith(`${tier.name}-`))
+        .map(([, pass]) => pass);
+      const tierNew = tierPasses.reduce((sum, pass) =>
+        sum + Object.values(pass.sites).reduce((siteSum, stats) => siteSum + stats.new, 0), 0);
+      await logProgress(`Freshness tier ${tier.name} complete: ${tierNew} new.`);
     }
 
     if (selectedSites.has('company_careers')) {
-      const pass = config.passes[selectedPasses[0] - 1];
+      const companyTier = config.tiers.find(item => item.name === selectedTiers[selectedTiers.length - 1]);
+      const configuredCompanyPass = config.passes[selectedPasses[0] - 1];
+      const pass = {
+        ...configuredCompanyPass,
+        id: `${companyTier.name}-${configuredCompanyPass.id}`,
+        freshnessDays: companyTier.name === '7d' ? configuredCompanyPass.searchDays || companyTier.days : companyTier.days,
+        tier: companyTier.name
+      };
       const siteId = 'company_careers';
       if (!context) {
         const stats = ensureStats(state, pass.id, siteId);
@@ -693,7 +784,7 @@ async function main(argv = process.argv.slice(2)) {
       }
       const stats = ensureStats(state, pass.id, siteId);
       stats.empty = stats.found === 0;
-      console.log(`company_careers: ${pageCount} pages checked, ${stats.passed} passed`);
+      await logProgress(`company_careers: ${pageCount} pages checked, ${stats.passed} passed`);
       }
     }
 
@@ -713,8 +804,12 @@ async function main(argv = process.argv.slice(2)) {
       }
     }
 
-    const jobs = Object.values(state.jobs).sort((a, b) => b.score - a.score);
+    const jobs = Object.values(state.jobs).sort(freshness.compareFreshnessAndScore);
+    const topJobs = Object.values(state.jobs)
+      .sort((left, right) => right.score - left.score || freshness.compareFreshnessAndScore(left, right))
+      .slice(0, 20);
     for (const job of jobs) job.runId = state.runId;
+    for (const job of topJobs) job.runId = state.runId;
     const report = {
       runId: state.runId,
       startedAt: state.startedAt,
@@ -728,7 +823,8 @@ async function main(argv = process.argv.slice(2)) {
       totalFound: state.totalFound,
       totalPassed: state.totalPassed,
       totalNew: state.totalNew,
-      topJobs: jobs.slice(0, 20)
+      topJobs,
+      topJobsLocationSafe: topJobsLocationSafety(topJobs)
     };
 
     if (db && !options.dryRun) {
@@ -748,8 +844,8 @@ async function main(argv = process.argv.slice(2)) {
     state.completedAt = report.completedAt;
     await saveState(state);
     await logProgress(`Run complete: ${report.totalFound} found, ${report.totalPassed} passed, ${report.totalNew} new.`);
-    console.log(`Report: scrape-output/report-${new Date().toISOString().slice(0, 10)}.md`);
-    console.log(`CSV: scrape-output/jobs-${stamp}.csv`);
+    console.log(`Report: ${path.relative(process.cwd(), path.join(outputDir, `report-${new Date().toISOString().slice(0, 10)}.md`))}`);
+    console.log(`CSV: ${path.relative(process.cwd(), path.join(outputDir, `jobs-${stamp}.csv`))}`);
     console.log(`Live log: ${report.liveLogPath}`);
     return report;
   } finally {
@@ -768,4 +864,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, parseArgs, runWithConcurrency, normalizeJob, filterScrapedJob, fingerprint, parsePosted, rejectionCategory, markdownReport };
+module.exports = { main, parseArgs, runWithConcurrency, normalizeJob, filterScrapedJob, fingerprint, parsePosted, rejectionCategory, topJobsLocationSafety, markdownReport };

@@ -11,6 +11,7 @@ const gmailAlerts = require('./gmailAlerts');
 const filterService = require('../services/filterService');
 const dedupService = require('../services/dedupService');
 const discordService = require('../services/discordService');
+const freshness = require('../services/freshness');
 
 class ScraperCoordinator {
   constructor() {
@@ -29,11 +30,20 @@ class ScraperCoordinator {
     stats.rejectedExamples ??= [];
 
     for (const job of jobs) {
+      const firstSeenAt = job.firstSeenAt || new Date().toISOString();
+      const parsedPostedAt = freshness.parsePostedDate(job.postedAt || job.postedDate || job.createdAt);
+      job.firstSeenAt = firstSeenAt;
+      job.postedEstimated = job.postedEstimated === true || !parsedPostedAt;
+      job.postedAt = parsedPostedAt || firstSeenAt;
+      job.freshnessBucket = freshness.freshnessBucket(job.postedAt) || 'expired';
       const evaluation = filterService.assess(job);
       job.matchQuality = evaluation.matchQuality;
       job.matchReasons = evaluation.matchReasons;
       job.experienceLevel = evaluation.experienceLevel;
       job.matchScore = evaluation.score;
+      job.track = evaluation.track || 'fullstack';
+      job.label = evaluation.label || 'good fit';
+      job.skillGaps = evaluation.skillGaps || [];
       const fingerprint = dedupService.generateFingerprint(
         job.company,
         job.title,
@@ -45,8 +55,17 @@ class ScraperCoordinator {
       if (await dedupService.isDuplicate(fingerprint)) {
         stats.duplicates++;
         if (!dedupService.storedFingerprints || dedupService.storedFingerprints.has(fingerprint)) await dbService.enrichJob({ ...job, fingerprint });
-        const stored = await dbService.db.prepare('SELECT id FROM jobs WHERE fingerprint=? OR job_url=? LIMIT 1').get(fingerprint, job.url);
-        if (stored) await dbService.updateDiscoveryDetails(stored.id, job);
+        const stored = await dbService.db.prepare(`SELECT id, posted_at, first_seen_at, posted_estimated,
+          freshness_bucket FROM jobs WHERE fingerprint=? OR job_url=? LIMIT 1`).get(fingerprint, job.url);
+        if (stored) {
+          if (job.postedEstimated) {
+            job.postedAt = stored.posted_at || stored.first_seen_at || job.firstSeenAt;
+            job.firstSeenAt = stored.first_seen_at || job.firstSeenAt;
+            job.postedEstimated = !!stored.posted_estimated;
+            job.freshnessBucket = freshness.freshnessBucket(job.postedAt) || stored.freshness_bucket || 'expired';
+          }
+          await dbService.updateDiscoveryDetails(stored.id, job);
+        }
         continue;
       }
 
@@ -97,6 +116,7 @@ class ScraperCoordinator {
     const started = Date.now();
     try {
       await require('../services/preferences').ready;
+      await dbService.recomputeFreshness();
       const config = require('../config');
       const configMap = new Map(config.companies.map(c => [c.token, c]));
       const companies = await dbService.getCompanies();

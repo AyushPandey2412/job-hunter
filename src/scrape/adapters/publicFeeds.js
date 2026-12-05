@@ -2,6 +2,9 @@ const axios = require('axios');
 const cheerio = require('cheerio');
 
 const api = axios.create({ timeout: 20000, headers: { 'User-Agent': 'JobHunterSearch/1.0 (read-only job discovery)' } });
+let hnThread;
+let hnThreadLoaded = false;
+let hnThreadRequest;
 
 function clean(value) {
   return String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 600);
@@ -65,13 +68,26 @@ function parseHnThread(thread, keyword) {
   return jobs;
 }
 
+async function fetchLatestHnThread() {
+  if (hnThreadLoaded) return hnThread;
+  if (!hnThreadRequest) {
+    hnThreadRequest = (async () => {
+      const params = { query: 'Ask HN: Who is hiring', tags: 'story', hitsPerPage: 10 };
+      const search = await api.get('https://hn.algolia.com/api/v1/search_by_date', { params });
+      const thread = (search.data.hits || []).find(hit => /who is hiring/i.test(hit.title || ''));
+      hnThread = thread
+        ? { ...thread, children: (await api.get(`https://hn.algolia.com/api/v1/items/${thread.objectID}`)).data.children || [] }
+        : null;
+      hnThreadLoaded = true;
+      return hnThread;
+    })().finally(() => { hnThreadRequest = null; });
+  }
+  return hnThreadRequest;
+}
+
 async function fetchHn(keyword) {
-  const params = { query: 'Ask HN: Who is hiring', tags: 'story', hitsPerPage: 10 };
-  const search = await api.get('https://hn.algolia.com/api/v1/search_by_date', { params });
-  const thread = (search.data.hits || []).find(hit => /who is hiring/i.test(hit.title || ''));
-  if (!thread) return [];
-  const response = await api.get(`https://hn.algolia.com/api/v1/items/${thread.objectID}`);
-  return parseHnThread({ ...thread, children: response.data.children || [] }, keyword);
+  const thread = await fetchLatestHnThread();
+  return parseHnThread(thread, keyword);
 }
 
 async function fetchRemotive(keyword) {
@@ -139,10 +155,10 @@ async function fetchJobicy(keyword) {
   }), workType: 'remote' }));
 }
 
-async function fetchJSearch(keyword, location) {
+async function fetchJSearch(keyword, location, { searchDays = 7 } = {}) {
   if (!process.env.RAPIDAPI_KEY) return [];
   const response = await api.get('https://jsearch.p.rapidapi.com/search', {
-    params: { query: `${keyword} in ${location}`, page: '1', num_pages: '1', country: 'in', date_posted: 'week' },
+    params: { query: `${keyword} in ${location}`, page: '1', num_pages: '1', country: 'in', date_posted: searchDays > 7 ? 'month' : 'week' },
     headers: { 'X-RapidAPI-Key': process.env.RAPIDAPI_KEY, 'X-RapidAPI-Host': 'jsearch.p.rapidapi.com' }
   });
   return (response.data.data || []).map(row => {
@@ -169,10 +185,10 @@ const fetchers = {
 };
 
 module.exports = {
-  async fetch(site, keyword, location) {
+  async fetch(site, keyword, location, options) {
     const fetcher = fetchers[site];
     if (!fetcher) throw new Error(`Unknown API adapter: ${site}`);
-    return fetcher(keyword, location);
+    return fetcher(keyword, location, options);
   },
   normalize,
   parseHnThread,

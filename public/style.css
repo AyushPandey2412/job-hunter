@@ -880,6 +880,10 @@ body {
 .job-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
 .job-tab { padding: 12px 18px; border: 1px solid #334155; background: #111827; color: #cbd5e1; border-radius: 10px; cursor: pointer; font: inherit; }
 .job-tab.active { background: #2563eb; border-color: #60a5fa; color: white; }
+.rejection-table { display: block; width: 100%; max-height: 680px; overflow: auto; border-collapse: collapse; color: #e2e8f0; }
+.rejection-table th, .rejection-table td { min-width: 130px; padding: 10px; border: 1px solid #334155; text-align: left; vertical-align: top; }
+.rejection-table th { position: sticky; top: 0; background: #172033; }
+.rejection-table a { color: #93c5fd; }
 button:disabled { opacity: .6; cursor: default; }
 :focus-visible { outline: 2px solid #38bdf8; outline-offset: 3px; }
 #feedMessage { color: #fbbf24; }

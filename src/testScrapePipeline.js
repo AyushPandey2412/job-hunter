@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { filterScrapedJob, normalizeJob } = require('./scrape/run');
+const { filterScrapedJob, normalizeJob, topJobsLocationSafety } = require('./scrape/run');
 
 const recentJob = {
   source: 'naukri',
@@ -28,4 +28,30 @@ test('card experience is included in strict experience filtering', () => {
 
   const eligible = normalizeJob({ ...recentJob, experience: '0-3 Yrs' }, 'naukri');
   assert.equal(filterScrapedJob(eligible).matched, true);
+});
+
+test('unknown posted dates use first-seen time and are marked estimated', () => {
+  const job = normalizeJob({ ...recentJob, postedDate: null }, 'naukri');
+  assert.equal(job.postedEstimated, true);
+  assert.ok(job.firstSeenAt);
+  assert.equal(job.postedDate, job.firstSeenAt);
+  assert.equal(job.freshnessBucket, '24h');
+  assert.equal(filterScrapedJob(job).matched, true);
+});
+
+test('scraped AI jobs retain track, freshness and learning gaps in normalization', () => {
+  const job = normalizeJob({
+    ...recentJob,
+    title: 'Junior Python Developer',
+    track: 'ai_python',
+    postedDate: '2 days ago'
+  }, 'instahyre');
+  assert.equal(job.track, 'ai_python');
+  assert.equal(job.freshnessBucket, '3d');
+  assert.equal(job.postedEstimated, false);
+});
+
+test('top-job safety check rejects foreign-only remote locations', () => {
+  assert.equal(topJobsLocationSafety([{ normalizedLocation: 'Mumbai' }, { normalizedLocation: 'India-remote' }]), true);
+  assert.equal(topJobsLocationSafety([{ normalizedLocation: 'United States remote' }]), false);
 });

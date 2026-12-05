@@ -1,7 +1,7 @@
 {
   "name": "job-hunter-autonomous",
   "version": "1.0.0",
-  "description": "Autonomous Real-Time Job Detection, Discord Alerting, and Outreach Engine",
+  "description": "Search-only job discovery, filtering, scoring, and alerts",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
@@ -13,7 +13,7 @@
     "test:discord": "node src/testDiscord.js",
     "poll": "node src/scrapers/manualPoll.js",
     "import:jobs": "node src/scripts/importJobsCsv.js",
-    "test": "node --test src/testDashboard.js src/testPreferences.js src/testCloud.js src/testMatching.js src/testDiscovery.js src/testOutreach.js src/testProfileFilter.js src/testGmailAlerts.js src/testEnv.js src/testScrapeSetup.js src/testScrapeAdapters.js src/testScrapePipeline.js"
+    "test": "node --test src/testDashboard.js src/testPreferences.js src/testCloud.js src/testMatching.js src/testDiscovery.js src/testOutreach.js src/testProfileFilter.js src/testFreshness.js src/testImportJobsCsv.js src/testGmailAlerts.js src/testEnv.js src/testScrapeSetup.js src/testScrapeAdapters.js src/testScrapePipeline.js"
   },
   "keywords": [
     "job-scraper",
@@ -22,7 +22,7 @@
     "lever",
     "ashby",
     "discord-bot",
-    "auto-apply"
+    "job-discovery"
   ],
   "author": "Ayush",
   "license": "ISC",

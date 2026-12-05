@@ -1,22 +1,67 @@
 {
+  "tiers": [
+    { "name": "24h", "hours": 24, "days": 1 },
+    { "name": "3d", "hours": 72, "days": 3 },
+    { "name": "7d", "hours": 168, "days": 7 }
+  ],
   "passes": [
     {
       "id": "core",
       "name": "core",
-      "freshnessDays": 7,
-      "keywords": ["node.js developer", "react developer", "full stack developer", "backend developer", "frontend developer"]
+      "searchDays": 7,
+      "keywords": [
+        "node.js developer", "nodejs developer", "react developer", "reactjs developer",
+        "next.js developer", "full stack developer", "fullstack developer", "full stack engineer",
+        "mern developer", "mern stack developer", "backend developer node",
+        "backend engineer node.js", "frontend developer react", "frontend engineer react",
+        "typescript developer", "javascript developer", "software engineer node.js",
+        "software developer react"
+      ]
     },
     {
       "id": "domain",
       "name": "domain",
-      "freshnessDays": 7,
-      "keywords": ["crm developer", "logistics software developer", "ecommerce developer", "integration engineer", "amazon sp-api", "shipping software developer", "payments integration developer"]
+      "searchDays": 7,
+      "keywords": [
+        "crm developer", "crm software engineer", "crm platform developer", "integration engineer",
+        "api integration developer", "amazon sp-api developer", "amazon seller central developer",
+        "marketplace integration developer", "ecommerce developer", "e-commerce software engineer",
+        "order management system developer", "oms developer", "wms developer",
+        "warehouse management software developer", "logistics software developer",
+        "shipping software developer", "courier software developer",
+        "supply chain software developer", "payment gateway integration developer",
+        "razorpay integration", "fintech developer node", "saas developer node react"
+      ]
     },
     {
       "id": "wide",
       "name": "wide",
-      "freshnessDays": 14,
-      "keywords": ["sde 1", "mern developer", "next.js developer", "typescript developer", "product engineer", "founding engineer", "software engineer 0-2 years"]
+      "searchDays": 14,
+      "keywords": [
+        "sde 1", "sde-1", "software development engineer 1", "software engineer 0-2 years",
+        "associate software engineer", "junior software developer", "junior full stack developer",
+        "junior backend developer", "product engineer", "founding engineer",
+        "startup software engineer", "node.js react developer", "bullmq redis developer",
+        "redis node.js developer", "postgresql node.js developer", "socket.io developer",
+        "supabase developer", "fastify developer", "express.js developer", "rest api developer"
+      ]
+    },
+    {
+      "id": "ai_python",
+      "name": "ai_python",
+      "searchDays": 7,
+      "keywords": [
+        "ai engineer", "junior ai engineer", "generative ai developer", "gen ai developer",
+        "llm developer", "llm application developer", "ai full stack developer",
+        "full stack developer ai", "node.js llm developer", "ai software engineer",
+        "ai integration engineer", "ai automation engineer", "python developer",
+        "junior python developer", "python backend developer", "fastapi developer",
+        "django developer", "flask developer", "python node.js developer",
+        "python react developer", "machine learning engineer 0-2 years",
+        "junior machine learning engineer", "rag developer", "langchain developer",
+        "openai api developer", "chatbot developer", "ai agent developer",
+        "ai product engineer", "mlops junior", "data engineer junior python"
+      ]
     }
   ],
   "locations": ["Mumbai", "Navi Mumbai", "Thane"],

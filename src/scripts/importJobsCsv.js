@@ -1,8 +1,7 @@
 const fs = require('fs');
 const path = require('path');
-const db = require('../db/database');
 const filter = require('../services/filterService');
-const dedup = require('../services/dedupService');
+const freshness = require('../services/freshness');
 
 function rows(csv) {
   const lines = csv.split(/\r?\n/).filter(Boolean);
@@ -29,6 +28,8 @@ function parse(line) {
 }
 
 async function run() {
+  const db = require('../db/database');
+  const dedup = require('../services/dedupService');
   await db.ready;
   const file = path.resolve(process.argv[2] || 'job-hunt/jobs_found.csv');
   if (!fs.existsSync(file)) throw new Error(`CSV not found: ${file}`);
@@ -38,8 +39,13 @@ async function run() {
     const job = {
       title: row.Role, company: row.Company, location: row.Location, salary: row.Salary,
       snippet: row['Why it fits'] || '', url: row['Job link'], source: row.Source,
-      postedAt: row['Posted date'] || null, matchScore: Number(row['Fit score']) || 0
+      firstSeenAt: new Date().toISOString(),
+      matchScore: Number(row['Fit score']) || 0
     };
+    const postedAt = freshness.parsePostedDate(row['Posted date']);
+    job.postedAt = postedAt || job.firstSeenAt;
+    job.postedEstimated = !postedAt;
+    job.freshnessBucket = freshness.freshnessBucket(job.postedAt) || 'expired';
     const evaluation = filter.assess(job);
     job.matchQuality = evaluation.matchQuality;
     job.matchReasons = evaluation.matchReasons;
@@ -47,6 +53,9 @@ async function run() {
     job.matchScore = evaluation.score;
     job.isRemote = evaluation.isRemote;
     job.techStack = evaluation.matchedSkills;
+    job.track = evaluation.track;
+    job.label = evaluation.label;
+    job.skillGaps = evaluation.skillGaps;
     const fingerprint = dedup.generateFingerprint(job.company, job.title, job.location, job.url);
     if (!evaluation.matched || await dedup.isDuplicate(fingerprint)) { rejected.push(job.title); continue; }
     job.fingerprint = fingerprint;
@@ -55,4 +64,6 @@ async function run() {
   console.log(JSON.stringify({ imported: imported.length, rejected: rejected.length }, null, 2));
 }
 
-run().catch(error => { console.error(error.message); process.exit(1); });
+if (require.main === module) run().catch(error => { console.error(error.message); process.exit(1); });
+
+module.exports = { rows, parse, run };

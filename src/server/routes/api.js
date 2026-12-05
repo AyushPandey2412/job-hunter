@@ -20,6 +20,14 @@ router.get('/view-counts', async (req, res) => {
   const counts = await dbService.db.prepare(`SELECT COUNT(*) AS companies,
     SUM(CASE WHEN COALESCE(datetime(posted_at), datetime(discovered_at)) >= datetime('now', ?) THEN 1 ELSE 0 END) AS recent,
     SUM(CASE WHEN COALESCE(datetime(posted_at), datetime(discovered_at)) < datetime('now', ?) THEN 1 ELSE 0 END) AS older,
+    SUM(CASE WHEN freshness_bucket = '24h' THEN 1 ELSE 0 END) AS freshness24h,
+    SUM(CASE WHEN freshness_bucket = '3d' THEN 1 ELSE 0 END) AS freshness3d,
+    SUM(CASE WHEN freshness_bucket = '7d' THEN 1 ELSE 0 END) AS freshness7d,
+    SUM(CASE WHEN freshness_bucket IN ('24h','3d','7d') THEN 1 ELSE 0 END) AS all7d,
+    SUM(CASE WHEN fit_label = 'best fit' THEN 1 ELSE 0 END) AS bestFit,
+    SUM(CASE WHEN track = 'ai_python' THEN 1 ELSE 0 END) AS aiPython,
+    (SELECT COUNT(*) FROM job_rejections WHERE run_id =
+      (SELECT id FROM scrape_runs ORDER BY started_at DESC LIMIT 1)) AS rejections,
     SUM(CASE WHEN status = 'applied' THEN 1 ELSE 0 END) AS applied,
     SUM(CASE WHEN saved = 1 THEN 1 ELSE 0 END) AS saved FROM jobs`).get(`-${days} days`, `-${days} days`);
   for (const key of Object.keys(counts)) counts[key] = counts[key] || 0;
@@ -28,6 +36,13 @@ router.get('/view-counts', async (req, res) => {
 router.get('/settings', async (req, res) => res.json({ success: true, settings: preferences.get() }));
 router.use(require('./outreach'));
 router.get('/discovery-report', async (req, res) => res.json({ success: true, report: await require('../../services/scanReport').get() }));
+router.get('/rejections', async (req, res) => {
+  const latestRun = await dbService.db.prepare('SELECT id FROM scrape_runs ORDER BY started_at DESC LIMIT 1').get();
+  const runId = req.query.runId || latestRun?.id || null;
+  const limit = Math.min(500, Math.max(1, Number.parseInt(req.query.limit, 10) || 100));
+  const rejections = await dbService.getJobRejections({ runId, reason: req.query.reason, limit });
+  res.json({ success: true, runId, count: rejections.length, rejections });
+});
 router.put('/settings', async (req, res) => {
   try {
     const settings = await preferences.save(req.body);
@@ -65,7 +80,7 @@ function broadcastEvent(eventName, data) {
 // ----------------------------------------------------------------------------
 router.get('/jobs', async (req, res) => {
   try {
-    const { limit = 50, offset = 0, status, search, remoteOnly, tier, location, stack, role, sortBy, order, minScore, age } = req.query;
+    const { limit = 50, offset = 0, status, search, remoteOnly, tier, location, stack, role, sortBy, order, minScore, age, freshness, track, fitLabel } = req.query;
     const jobs = await dbService.getJobs({
       limit: Math.min(1000, Math.max(1, parseInt(limit, 10) || 50)),
       offset: Math.max(0, parseInt(offset, 10) || 0),
@@ -79,6 +94,7 @@ router.get('/jobs', async (req, res) => {
       sortBy,
       order,
       minScore, age, freshDays: preferences.get().freshDays,
+      freshnessBucket: freshness, track, fitLabel,
       company: req.query.company, matchQuality: req.query.matchQuality,
       source: req.query.source,
       cities: String(req.query.cities || '').split(',').filter(Boolean),

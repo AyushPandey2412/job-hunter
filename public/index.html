@@ -168,7 +168,8 @@
               <label><i class="fa-solid fa-arrow-down-wide-short"></i> Sort Order</label>
               <div class="sort-control-wrapper">
                 <select id="selectSort">
-                  <option value="newest" selected>Newest first</option>
+                  <option value="freshness" selected>Freshness, then score</option>
+                  <option value="newest">Newest first</option>
                   <option value="oldest">Oldest first</option>
                   <option value="score">Highest match</option>
                   <option value="score_asc">Lowest match</option>
@@ -208,6 +209,23 @@
                 <option value="ignored">Not Relevant</option>
               </select>
             </div>
+            <div class="select-group">
+              <label><i class="fa-solid fa-code-branch"></i> Track</label>
+              <select id="selectTrack">
+                <option value="all">Both tracks</option>
+                <option value="fullstack">Full Stack</option>
+                <option value="ai_python">AI / Python</option>
+              </select>
+            </div>
+            <div class="select-group">
+              <label><i class="fa-solid fa-award"></i> Fit label</label>
+              <select id="selectFitLabel">
+                <option value="all">All fit labels</option>
+                <option value="best fit">Best fit</option>
+                <option value="good fit">Good fit</option>
+                <option value="stretch">Stretch</option>
+              </select>
+            </div>
           </div>
 
           <!-- QUICK FILTER CHIPS -->
@@ -225,12 +243,17 @@
           </div>
         </div>
 
-        <div class="job-tabs" role="tablist" aria-label="Job age and applications">
-          <button class="job-tab active" role="tab" aria-selected="true" data-view="recent">Fresh · 3 days</button>
-          <button class="job-tab" role="tab" aria-selected="false" data-view="older">Older jobs</button>
+        <div class="job-tabs" role="tablist" aria-label="Job freshness and applications">
+          <button class="job-tab active" role="tab" aria-selected="true" data-view="24h">Last 24h</button>
+          <button class="job-tab" role="tab" aria-selected="false" data-view="3d">Last 3 days</button>
+          <button class="job-tab" role="tab" aria-selected="false" data-view="7d">Last 7 days</button>
+          <button class="job-tab" role="tab" aria-selected="false" data-view="all7d">All (7d)</button>
+          <button class="job-tab" role="tab" aria-selected="false" data-view="bestfit">Best fit</button>
+          <button class="job-tab" role="tab" aria-selected="false" data-view="ai_python">AI / Python</button>
+          <button class="job-tab" role="tab" aria-selected="false" data-view="rejected">Rejected</button>
           <button class="job-tab" role="tab" aria-selected="false" data-view="applied">Applied</button>
         </div>
-        <p class="helper-text">Age uses the source date, or discovery date when unavailable. Salary and work mode are shown only when reported. Tab counts include all stored jobs. Quick filters narrow the table. Swipe to see more columns.</p>
+        <p class="helper-text">Freshness uses the source date; when missing, first-seen time is marked estimated. AI/Python learning gaps are not represented as professional experience. Tab counts include all stored jobs. Swipe to see more columns.</p>
         <p id="feedMessage" role="status" aria-live="polite"></p>
         <!-- JOBS LIST VIEW -->
         <div class="ag-theme-quartz-dark" id="jobsList">
@@ -239,6 +262,7 @@
             <p>Loading real-time job listings...</p>
           </div>
         </div>
+        <div id="rejectionList" hidden></div>
       </section>
 
       <!-- RIGHT SIDEBAR: INTELLIGENCE & TRACKED BOARDS -->

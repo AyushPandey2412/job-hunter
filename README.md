@@ -1,6 +1,6 @@
 # Job Hunter
 
-Personal job discovery dashboard with AG Grid, company views, configurable keywords and city filters, work mode and salary filters, saved jobs, notes and application tracking. Jobs move between Fresh and Older views based on the configured age, defaulting to three days.
+Personal job discovery dashboard with AG Grid, company views, configurable keywords and city filters, work mode and salary filters, saved jobs, notes and application tracking. Listings are grouped into 24-hour, 3-day and 7-day freshness buckets, then sorted by score within each bucket. A separate AI/Python track records learning-skill gaps without representing them as professional experience.
 
 Salary and work mode appear only when reported by the source. Salary filters compare ranges in the same currency and pay period; unknown salary is optional. Remote eligibility is inferred from source locations and may need confirmation on the employer page.
 
@@ -17,8 +17,9 @@ See [deployment instructions](DEPLOYMENT.md). Vercel hosts the dashboard, Turso 
 - `npm test`: dashboard queries, preferences and HTTP behavior using isolated databases.
 - `npm run poll`: one scan with the current saved settings.
 - `npm run login`: open persistent headed Chrome tabs and sign into job sites manually.
-- `npm run scrape`: run the configured three-pass, search-only browser/feed scrape.
+- `npm run scrape`: run the configured four keyword passes across 24-hour, 3-day and 7-day freshness tiers.
 - `npm run scrape:report`: print the latest scrape report.
+- `npm run import:jobs -- <csv-path>`: filter, deduplicate and import a CSV of job listings.
 - `npm run check:env`: report configured integration variables without printing their values.
 - `npm run test:discord`: send a Discord test alert.
 - `npm run dev`: local development with automatic restart.
@@ -41,6 +42,8 @@ Options are passed after `--`:
 
 ```powershell
 npm run scrape -- --pass=1
+npm run scrape -- --pass=4 --tier=24h
+npm run scrape -- --tiers=24h,3d,7d --site=remotive,himalayas
 npm run scrape -- --site=naukri,foundit
 npm run scrape -- --pages=5
 npm run scrape -- --workers=2
@@ -48,15 +51,19 @@ npm run scrape -- --dry-run
 npm run scrape -- --resume
 ```
 
-`--workers=2` runs searches for up to two different sites at once (maximum 3). Searches for the same site remain sequential, and the three passes remain in order. Keep in mind that higher concurrency may increase account-restriction or rate-limit risk. The single-run lock still prevents starting a second scraper process against the same profile/state.
+`--workers=2` runs searches for up to two different sites at once (maximum 3). Searches for the same site remain sequential, and keyword passes remain ordered within each freshness tier. Keep in mind that higher concurrency may increase account-restriction or rate-limit risk. The single-run lock still prevents starting a second scraper process against the same profile/state.
 
 The terminal shows timestamped per-search progress as it runs. A per-run live log is also written to `scrape-output/live-<run-id>.log`; while the scraper is running, follow it from another PowerShell window with `Get-Content .\scrape-output\live-<run-id>.log -Wait`. When finished, `npm run scrape:report` prints the saved report.
 
-Each pass searches its configured keywords and local/India-remote locations, reads browser listings or public feeds, normalizes job details, applies the strict profile filters, scores eligible jobs, and deduplicates matching roles across sites and passes. Accepted jobs are saved to Turso when configured or local SQLite otherwise, with CSV and Markdown/JSON report backups. A Discord digest is sent only when configured and includes new jobs scoring 60 or higher. `--dry-run` writes CSV/report/state output but does not touch the database or send Discord alerts.
+Each keyword pass searches its configured terms and local/India-remote locations within the selected freshness tiers, reads browser listings or public feeds, normalizes job details, applies the strict profile filters, scores eligible jobs, and deduplicates matching roles across sites and passes. The wide pass searches up to 14 days; listings older than the strict seven-day profile limit are rejected. Unknown posting dates use first-seen time and are marked estimated. Accepted jobs are saved to Turso when configured or local SQLite otherwise, with CSV and Markdown/JSON report backups. A Discord digest is sent only when configured and includes new jobs scoring 60 or higher. `--dry-run` writes CSV/report/state output but does not touch the database or send Discord alerts.
+
+Set `SCRAPE_OUTPUT_DIR` to write a run's state, report, CSV and lock into a separate directory (for example, `scrape-output/validation`) without replacing the default run artifacts.
 
 CSV backups, selector screenshots, progress state and Markdown reports are written under ignored `scrape-output/`.
 
-Site URL templates and card selectors live in `config/scrape.json`. If a site reports `adapter broken`, inspect its screenshot in `scrape-output/debug/`, update that site's selector entries, then rerun it with `npm run scrape -- --site=<site-id>`. Fixture tests live in `src/testScrapeAdapters.js` and `test-fixtures/scrape/`.
+The dashboard offers freshness, best-fit, AI/Python and rejected-listing views. Rejected listings from the latest browser scrape are also available at `/api/rejections`; rejection records include the reason and source URL. Site URL templates and card selectors live in `config/scrape.json`. If a site reports `adapter broken`, inspect its screenshot in `scrape-output/debug/`, update that site's selector entries, then rerun it with `npm run scrape -- --site=<site-id>`. Fixture tests live in `src/testScrapeAdapters.js` and `test-fixtures/scrape/`.
+
+The CSV importer expects headers such as `Role`, `Company`, `Location`, `Salary`, `Why it fits`, `Job link`, `Source`, `Posted date`, `Fit score`, and `Experience`. It applies the same profile filters, scores, freshness metadata and deduplication before inserting; rejected rows are counted and not imported.
 
 ### Limits and risks
 

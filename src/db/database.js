@@ -2,6 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const fs = require('fs');
 const path = require('path');
 const config = require('../config');
+const freshness = require('../services/freshness');
 
 const remote = !!process.env.TURSO_DATABASE_URL;
 let db;
@@ -102,6 +103,22 @@ async function initSchema() {
       report_json TEXT NOT NULL DEFAULT '{}'
     );
 
+    CREATE TABLE IF NOT EXISTS job_rejections (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id TEXT NOT NULL,
+      source TEXT NOT NULL,
+      company_name TEXT,
+      title TEXT,
+      location TEXT,
+      job_url TEXT,
+      reason TEXT NOT NULL,
+      track TEXT,
+      posted_at TEXT,
+      recorded_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(run_id, source, job_url, reason),
+      FOREIGN KEY (run_id) REFERENCES scrape_runs(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS scrape_job_sources (
       run_id TEXT NOT NULL,
       job_id INTEGER NOT NULL,
@@ -115,6 +132,7 @@ async function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_jobs_fingerprint ON jobs(fingerprint);
     CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
     CREATE INDEX IF NOT EXISTS idx_jobs_discovered_at ON jobs(discovered_at);
+    CREATE INDEX IF NOT EXISTS idx_job_rejections_run_reason ON job_rejections(run_id, reason);
   `);
 
   // Seed default companies
@@ -135,11 +153,33 @@ async function initSchema() {
 // Seed on startup
 const ready = (async () => {
 await initSchema();
-const additions = { work_mode: "TEXT DEFAULT 'unknown'", salary_min: 'REAL', salary_max: 'REAL', salary_currency: "TEXT DEFAULT ''", salary_period: "TEXT DEFAULT ''", saved: 'INTEGER DEFAULT 0', notes: "TEXT DEFAULT ''", scrape_run_id: 'TEXT' };
-Object.assign(additions, { source_job_id: "TEXT DEFAULT ''", source_job_key: 'TEXT', match_quality: "TEXT DEFAULT 'possible'", match_reasons: "TEXT DEFAULT '[]'", required_qualifications: "TEXT DEFAULT ''", preferred_qualifications: "TEXT DEFAULT ''", availability: "TEXT DEFAULT 'unknown'", verified_at: 'TEXT' });
+const additions = {
+  work_mode: "TEXT DEFAULT 'unknown'", salary_min: 'REAL', salary_max: 'REAL',
+  salary_currency: "TEXT DEFAULT ''", salary_period: "TEXT DEFAULT ''",
+  saved: 'INTEGER DEFAULT 0', notes: "TEXT DEFAULT ''", scrape_run_id: 'TEXT',
+  source_job_id: "TEXT DEFAULT ''", source_job_key: 'TEXT',
+  match_quality: "TEXT DEFAULT 'possible'", match_reasons: "TEXT DEFAULT '[]'",
+  required_qualifications: "TEXT DEFAULT ''", preferred_qualifications: "TEXT DEFAULT ''",
+  availability: "TEXT DEFAULT 'unknown'", verified_at: 'TEXT',
+  freshness_bucket: "TEXT NOT NULL DEFAULT '7d'", posted_estimated: 'INTEGER NOT NULL DEFAULT 0',
+  first_seen_at: 'TEXT', track: "TEXT NOT NULL DEFAULT 'fullstack'",
+  fit_label: "TEXT NOT NULL DEFAULT 'good fit'", skill_gaps: "TEXT NOT NULL DEFAULT '[]'"
+};
 const existing = new Set((await db.prepare('PRAGMA table_info(jobs)').all()).map(c => c.name));
 for (const [name, type] of Object.entries(additions)) if (!existing.has(name)) await db.exec(`ALTER TABLE jobs ADD COLUMN ${name} ${type}`);
 await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_source_key ON jobs(source_job_key) WHERE source_job_key IS NOT NULL');
+await db.exec(`
+  UPDATE jobs SET
+    first_seen_at = COALESCE(first_seen_at, discovered_at),
+    posted_estimated = CASE WHEN posted_at IS NULL OR posted_at = '' THEN 1 ELSE posted_estimated END,
+    freshness_bucket = CASE
+      WHEN (julianday('now') - julianday(COALESCE(posted_at, first_seen_at, discovered_at))) * 24 <= 24 THEN '24h'
+      WHEN (julianday('now') - julianday(COALESCE(posted_at, first_seen_at, discovered_at))) * 24 <= 72 THEN '3d'
+      WHEN (julianday('now') - julianday(COALESCE(posted_at, first_seen_at, discovered_at))) * 24 <= 168 THEN '7d'
+      ELSE 'expired'
+    END
+`);
+await db.exec('CREATE INDEX IF NOT EXISTS idx_jobs_freshness_score ON jobs(freshness_bucket, match_score DESC, posted_at DESC)');
 if (!existing.has('work_mode')) {
   for (const row of await db.prepare('SELECT * FROM jobs').all()) {
     const info = jobDetails({ location: row.location, title: row.title, snippet: row.description_snippet, isRemote: !!row.is_remote, salary: row.salary_range === 'Competitive' ? '' : row.salary_range });
@@ -153,6 +193,35 @@ if (!existing.has('work_mode')) {
 // Helper database functions
 const dbService = {
   db, ready,
+  async recomputeFreshness() {
+    await ready;
+    await db.exec(`UPDATE jobs SET
+      first_seen_at=COALESCE(first_seen_at,discovered_at),
+      posted_estimated=CASE WHEN posted_at IS NULL OR posted_at='' THEN 1 ELSE posted_estimated END,
+      freshness_bucket=CASE
+        WHEN (julianday('now') - julianday(COALESCE(posted_at,first_seen_at,discovered_at))) * 24 <= 24 THEN '24h'
+        WHEN (julianday('now') - julianday(COALESCE(posted_at,first_seen_at,discovered_at))) * 24 <= 72 THEN '3d'
+        WHEN (julianday('now') - julianday(COALESCE(posted_at,first_seen_at,discovered_at))) * 24 <= 168 THEN '7d'
+        ELSE 'expired'
+      END`);
+  },
+  async recordJobRejection(rejection) {
+    await ready;
+    await db.prepare(`INSERT OR IGNORE INTO job_rejections
+      (run_id, source, company_name, title, location, job_url, reason, track, posted_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      rejection.runId, rejection.source || 'unknown', rejection.company || null,
+      rejection.title || null, rejection.location || null, rejection.url || null,
+      rejection.reason, rejection.track || null, rejection.postedAt || null);
+  },
+  async getJobRejections({ runId, reason, limit = 100 } = {}) {
+    await ready;
+    return db.prepare(`SELECT id, run_id, source, company_name, title, location, job_url,
+      reason, track, posted_at, recorded_at FROM job_rejections
+      WHERE (? IS NULL OR run_id = ?) AND (? IS NULL OR reason LIKE ?)
+      ORDER BY recorded_at DESC, id DESC LIMIT ?`).all(
+      runId || null, runId || null, reason || null, reason ? `%${reason}%` : null, limit);
+  },
   async enrichJob(jobData) {
     const info = jobDetails(jobData);
     await db.prepare(`UPDATE jobs SET
@@ -172,6 +241,21 @@ const dbService = {
       key.sourceJobId, key.sourceJobKey, job.matchQuality || 'possible', JSON.stringify(job.matchReasons || []),
       job.requiredQualifications || '', job.preferredQualifications || '', job.availability || 'unknown', job.verifiedAt || null,
       job.snippet || '', job.snippet || '', job.experienceLevel || null, job.matchScore ?? null, id);
+    const postedAt = job.postedAt || job.postedDate || null;
+    const firstSeenAt = job.firstSeenAt || new Date().toISOString();
+    const bucket = job.freshnessBucket || (postedAt ? freshness.freshnessBucket(postedAt) : '');
+    const estimated = job.postedEstimated === undefined ? null : job.postedEstimated ? 1 : 0;
+    const track = job.track || '';
+    const label = job.label || job.fitLabel || '';
+    const skillGaps = Array.isArray(job.skillGaps) ? JSON.stringify(job.skillGaps) : '';
+    await db.prepare(`UPDATE jobs SET posted_at=COALESCE(?,posted_at),
+      freshness_bucket=CASE WHEN ? != '' THEN ? ELSE freshness_bucket END,
+      posted_estimated=CASE WHEN ? IS NULL THEN posted_estimated ELSE ? END,
+      first_seen_at=COALESCE(first_seen_at,?), track=CASE WHEN ? != '' THEN ? ELSE track END,
+      fit_label=CASE WHEN ? != '' THEN ? ELSE fit_label END,
+      skill_gaps=CASE WHEN ? != '' THEN ? ELSE skill_gaps END WHERE id=?`).run(
+      postedAt, bucket || '', bucket || '', estimated, estimated, firstSeenAt,
+      track, track, label, label, skillGaps, skillGaps, id);
   },
 
   // Jobs
@@ -185,14 +269,17 @@ const dbService = {
         INSERT INTO jobs (
           fingerprint, company_name, title, location, is_remote,
           job_url, source, tier, tech_stack, experience_level,
-          salary_range, description_snippet, match_score, status, posted_at
+          salary_range, description_snippet, match_score, status, posted_at,
+          freshness_bucket, posted_estimated, first_seen_at, track, fit_label, skill_gaps
         ) VALUES (
           ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
       `);
 
+      const firstSeenAt = jobData.firstSeenAt || new Date().toISOString();
+      const postedEstimated = jobData.postedEstimated === true || !jobData.postedAt;
       await stmt.run(
         jobData.fingerprint,
         jobData.company,
@@ -208,7 +295,13 @@ const dbService = {
         jobData.snippet || '',
         jobData.matchScore || 0,
         'new',
-        jobData.postedAt || null
+        jobData.postedAt || firstSeenAt,
+        jobData.freshnessBucket || freshness.freshnessBucket(jobData.postedAt || firstSeenAt) || 'expired',
+        postedEstimated ? 1 : 0,
+        firstSeenAt,
+        jobData.track || 'fullstack',
+        jobData.label || jobData.fitLabel || 'good fit',
+        JSON.stringify(jobData.skillGaps || [])
       );
 
       const info = jobDetails(jobData);
@@ -233,13 +326,27 @@ const dbService = {
     return !!row;
   },
 
-  async getJobs({ limit = 50, offset = 0, status, search, remoteOnly, tier, location, stack, role, sortBy = 'newest', order, minScore, age, freshDays = 3, company, cities = [], workModes = [], salaryMin, salaryMax, salaryCurrency, salaryPeriod, includeUnknownSalary = true, savedOnly, matchQuality, source } = {}) {
+  async getJobs({ limit = 50, offset = 0, status, search, remoteOnly, tier, location, stack, role, sortBy = 'freshness', order, minScore, age, freshDays = 3, freshnessBucket, track, fitLabel, company, cities = [], workModes = [], salaryMin, salaryMax, salaryCurrency, salaryPeriod, includeUnknownSalary = true, savedOnly, matchQuality, source } = {}) {
     let query = "SELECT * FROM jobs WHERE (match_quality != 'excluded' OR saved = 1 OR status != 'new') AND (availability != 'closed' OR saved = 1 OR status != 'new')";
     const params = [];
 
     if (age === 'recent' || age === 'older') {
       query += ` AND COALESCE(datetime(posted_at), datetime(discovered_at)) ${age === 'recent' ? '>=' : '<'} datetime('now', ?)`;
       params.push(`-${freshDays} days`);
+    }
+    if (freshnessBucket === 'all7d') {
+      query += " AND freshness_bucket IN ('24h','3d','7d')";
+    } else if (freshnessBucket && ['24h', '3d', '7d', 'expired'].includes(freshnessBucket)) {
+      query += ' AND freshness_bucket = ?';
+      params.push(freshnessBucket);
+    }
+    if (track && ['fullstack', 'ai_python'].includes(track)) {
+      query += ' AND track = ?';
+      params.push(track);
+    }
+    if (fitLabel && ['best fit', 'good fit', 'stretch'].includes(fitLabel)) {
+      query += ' AND fit_label = ?';
+      params.push(fitLabel);
     }
 
     if (matchQuality && ['strong','possible','insufficient-details'].includes(matchQuality)) { query += ' AND match_quality = ?'; params.push(matchQuality); }
@@ -306,10 +413,13 @@ const dbService = {
     }
 
     // Flexible Sorting: Newest (DESC), Oldest (ASC), Score (DESC/ASC), Company (ASC/DESC)
-    const normalizedSort = (sortBy || 'newest').toLowerCase();
+    const normalizedSort = (sortBy || 'freshness').toLowerCase();
     const normalizedOrder = (order || '').toLowerCase();
 
-    if (
+    if (normalizedSort === 'freshness' || normalizedSort === 'bucket') {
+      query += ` ORDER BY CASE freshness_bucket WHEN '24h' THEN 0 WHEN '3d' THEN 1 WHEN '7d' THEN 2 ELSE 3 END,
+        match_score DESC, COALESCE(datetime(posted_at), datetime(first_seen_at), datetime(discovered_at)) DESC, id DESC LIMIT ? OFFSET ?`;
+    } else if (
       normalizedSort === 'oldest' ||
       normalizedSort === 'date_asc' ||
       normalizedSort === 'asc' ||
@@ -340,6 +450,7 @@ const dbService = {
       ...r,
       remote_eligibility: jobDetails({ location: r.location, title: r.title, workplaceType: r.work_mode, isRemote: !!r.is_remote }).remoteEligibility,
       tech_stack: r.tech_stack ? JSON.parse(r.tech_stack) : [],
+      skill_gaps: r.skill_gaps ? JSON.parse(r.skill_gaps) : [],
       is_remote: !!r.is_remote
     }));
   },

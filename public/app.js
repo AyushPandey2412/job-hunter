@@ -1,6 +1,6 @@
 // State
 let currentFilter = 'all';
-let currentView = 'recent';
+let currentView = '24h';
 let gridApi;
 let requestVersion = 0;
 let currentSearch = '';
@@ -8,6 +8,7 @@ let allJobs = [];
 
 // DOM Elements
 const jobsListEl = document.getElementById('jobsList');
+const rejectionListEl = document.getElementById('rejectionList');
 const searchInput = document.getElementById('searchInput');
 const filterChips = document.querySelectorAll('.chip[data-filter]');
 const btnScanNow = document.getElementById('btnScanNow');
@@ -25,6 +26,8 @@ const selectSort = document.getElementById('selectSort');
 const selectSource = document.getElementById('selectSource');
 const selectMinScore = document.getElementById('selectMinScore');
 const selectStatus = document.getElementById('selectStatus');
+const selectTrack = document.getElementById('selectTrack');
+const selectFitLabel = document.getElementById('selectFitLabel');
 const btnSortToggle = document.getElementById('btnSortToggle');
 const sortToggleIcon = document.getElementById('sortToggleIcon');
 const sortToggleText = document.getElementById('sortToggleText');
@@ -92,10 +95,26 @@ async function loadJobs() {
   syncCityPicker();
   try {
     const version = ++requestVersion;
+    if (currentView === 'rejected') {
+      jobsListEl.hidden = true;
+      rejectionListEl.hidden = false;
+      const response = await fetch('/api/rejections?limit=500');
+      const data = await response.json();
+      if (version !== requestVersion) return;
+      if (!response.ok || !data.success) throw new Error(data.error || 'Unable to load rejected listings');
+      renderRejections(data.rejections);
+      if (resultsCount) resultsCount.textContent = `${data.count} Rejected`;
+      return;
+    }
+    jobsListEl.hidden = false;
+    rejectionListEl.hidden = true;
     let url = `/api/jobs?limit=1000`;
     const quality = document.getElementById('matchQuality')?.value;
     if (quality && quality !== 'all') url += `&matchQuality=${encodeURIComponent(quality)}`;
     if (currentView === 'applied') url += '&status=applied';
+    else if (['24h', '3d', '7d', 'all7d'].includes(currentView)) url += `&freshness=${currentView}`;
+    else if (currentView === 'bestfit') url += '&fitLabel=best%20fit';
+    else if (currentView === 'ai_python') url += '&track=ai_python';
     else if (currentView === 'recent' || currentView === 'older') url += `&age=${currentView}`;
     else if (currentView === 'saved') url += '&savedOnly=true';
     url += extraQuery();
@@ -105,10 +124,12 @@ async function loadJobs() {
     const stackVal = selectStack ? selectStack.value : 'all';
     const roleVal = selectRole ? selectRole.value : 'all';
     const tierVal = selectTier ? selectTier.value : 'all';
-    const sortVal = selectSort ? selectSort.value : 'newest';
+    const sortVal = selectSort ? selectSort.value : 'freshness';
     const sourceVal = selectSource ? selectSource.value : 'all';
     const minScoreVal = selectMinScore ? selectMinScore.value : '';
     const statusVal = selectStatus ? selectStatus.value : 'all';
+    const trackVal = selectTrack ? selectTrack.value : 'all';
+    const fitLabelVal = selectFitLabel ? selectFitLabel.value : 'all';
 
     if (cityVal && cityVal !== 'all') {
       url += `&location=${encodeURIComponent(cityVal)}`;
@@ -129,6 +150,8 @@ async function loadJobs() {
     if (minScoreVal) url += `&minScore=${encodeURIComponent(minScoreVal)}`;
     if (statusVal === 'saved') url += '&savedOnly=true';
     else if (statusVal && statusVal !== 'all') url += `&status=${encodeURIComponent(statusVal)}`;
+    if (trackVal !== 'all') url += `&track=${encodeURIComponent(trackVal)}`;
+    if (fitLabelVal !== 'all') url += `&fitLabel=${encodeURIComponent(fitLabelVal)}`;
 
     // Status filter from chip (if applied or interview)
     if (currentView !== 'applied' && (currentFilter === 'applied' || currentFilter === 'interview')) {
@@ -207,6 +230,10 @@ function initGrid() {
         } },
       { field: 'company_name', headerName: 'Company', flex: 1 },
       { field: 'location', headerName: 'Location', minWidth: 170 },
+      { field: 'freshness_bucket', headerName: 'Freshness', minWidth: 120 },
+      { field: 'track', headerName: 'Track', minWidth: 130, valueFormatter: p => p.value === 'ai_python' ? 'AI / Python' : 'Full Stack' },
+      { field: 'fit_label', headerName: 'Fit label', minWidth: 120 },
+      { field: 'skill_gaps', headerName: 'Learning gaps', minWidth: 220, valueFormatter: p => (p.value || []).join(', ') },
       { field: 'salary_min', colId: 'salary', headerName: 'Salary (reported)', minWidth: 240, filter: 'agNumberColumnFilter', valueFormatter: p => !p.data.salary_range || p.data.salary_range === 'Competitive' ? 'Not specified' : p.data.salary_range,
         comparator: (a, b, nodeA, nodeB) => `${nodeA.data.salary_currency}/${nodeA.data.salary_period}`.localeCompare(`${nodeB.data.salary_currency}/${nodeB.data.salary_period}`) || (a ?? -1) - (b ?? -1) },
       { field: 'work_mode', headerName: 'Work mode', minWidth: 140, valueFormatter: p => p.value === 'unknown' ? 'Not specified' : p.value },
@@ -225,7 +252,7 @@ function initGrid() {
         button.onclick = async () => { button.disabled = true; try { const response = await fetch(`/api/jobs/${p.data.id}/verify`,{method:'POST'}); const result = await response.json(); if (!response.ok) throw new Error(result.error); loadJobs(); } catch (error) { document.getElementById('feedMessage').textContent = error.message; } finally { button.disabled = false; } }; return button;
       } },
       { field: 'tech_stack', headerName: 'Skills', minWidth: 210, valueFormatter: p => (p.value || []).join(', ') },
-      { headerName: 'Posted / found', colId: 'age', minWidth: 150, valueGetter: p => p.data.posted_at || p.data.discovered_at, valueFormatter: p => formatTimeAgo(p.value) },
+      { headerName: 'Posted / found', colId: 'age', minWidth: 170, valueGetter: p => p.data.posted_at || p.data.first_seen_at || p.data.discovered_at, valueFormatter: p => `${formatTimeAgo(p.value)}${p.data.posted_estimated ? ' · estimated' : ''}` },
       { field: 'status', headerName: 'Status', minWidth: 150, cellRenderer: p => {
         const select = document.createElement('select'); select.className = 'grid-status'; select.setAttribute('aria-label', `Status for ${p.data.title}`);
         ['new', 'applied', 'interview', 'rejected', 'ignored'].forEach(status => { const option = new Option(status, status); select.add(option); });
@@ -260,6 +287,42 @@ function initGrid() {
   });
 }
 function renderJobs(jobs) { gridApi?.setGridOption('rowData', jobs || []); }
+function renderRejections(rejections) {
+  rejectionListEl.replaceChildren();
+  if (!rejections?.length) {
+    const empty = document.createElement('p');
+    empty.className = 'helper-text';
+    empty.textContent = 'No rejected listings were recorded for the latest scrape run.';
+    rejectionListEl.append(empty);
+    return;
+  }
+  const table = document.createElement('table');
+  table.className = 'rejection-table';
+  const headers = ['Title', 'Company', 'Location', 'Source', 'Reason', 'Job link'];
+  const head = table.createTHead().insertRow();
+  headers.forEach(label => { const cell = document.createElement('th'); cell.textContent = label; head.append(cell); });
+  const body = table.createTBody();
+  for (const rejection of rejections) {
+    const row = body.insertRow();
+    [rejection.title, rejection.company_name, rejection.location, rejection.source, rejection.reason].forEach(value => {
+      const cell = row.insertCell();
+      cell.textContent = value || '—';
+    });
+    const linkCell = row.insertCell();
+    if (rejection.job_url) {
+      const link = document.createElement('a');
+      link.textContent = 'Open listing';
+      try {
+        const url = new URL(rejection.job_url);
+        if (['http:', 'https:'].includes(url.protocol)) link.href = url.href;
+      } catch {}
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      linkCell.append(link);
+    } else linkCell.textContent = '—';
+  }
+  rejectionListEl.append(table);
+}
 let cloudWorkflowUrl = null;
 async function loadScheduler() {
   loadDiscoveryReport();
@@ -336,7 +399,7 @@ function setupEventListeners() {
   }
 
   // Dropdown Listeners
-  [selectCity, selectStack, selectRole, selectTier, selectSource, selectMinScore, selectStatus].forEach(el => {
+  [selectCity, selectStack, selectRole, selectTier, selectSource, selectMinScore, selectStatus, selectTrack, selectFitLabel].forEach(el => {
     if (el) {
       el.addEventListener('change', () => {
         if (el === selectCity) document.querySelectorAll('#quickCities option').forEach(option => { option.selected = false; });
@@ -355,10 +418,11 @@ function setupEventListeners() {
   // Sort Direction Toggle Button
   if (btnSortToggle) {
     btnSortToggle.addEventListener('click', () => {
-      const current = selectSort ? selectSort.value : 'newest';
+      const current = selectSort ? selectSort.value : 'freshness';
       let nextVal = 'newest';
 
-      if (current === 'newest') nextVal = 'oldest';
+      if (current === 'freshness') nextVal = 'newest';
+      else if (current === 'newest') nextVal = 'oldest';
       else if (current === 'oldest') nextVal = 'newest';
       else if (current === 'score') nextVal = 'score_asc';
       else if (current === 'score_asc') nextVal = 'score';
@@ -528,7 +592,17 @@ async function refreshTabCounts() {
   try {
     const response = await fetch('/api/view-counts'); const data = await response.json();
     if (!response.ok) return;
-    const labels = { recent: `Fresh (${data.freshDays} days)`, older: 'Older jobs', applied: 'Applied', companies: 'Companies', saved: 'Saved' };
-    document.querySelectorAll('[data-view]').forEach(tab => { tab.textContent = `${labels[tab.dataset.view]} (${data.counts[tab.dataset.view]})`; });
+    const labels = {
+      '24h': ['Last 24h', 'freshness24h'], '3d': ['Last 3 days', 'freshness3d'],
+      '7d': ['Last 7 days', 'freshness7d'], all7d: ['All (7d)', 'all7d'],
+      bestfit: ['Best fit', 'bestFit'], ai_python: ['AI / Python', 'aiPython'],
+      rejected: ['Rejected', 'rejections'],
+      recent: [`Fresh (${data.freshDays} days)`, 'recent'], older: ['Older jobs', 'older'],
+      applied: ['Applied', 'applied'], companies: ['Companies', 'companies'], saved: ['Saved', 'saved']
+    };
+    document.querySelectorAll('[data-view]').forEach(tab => {
+      const [label, key] = labels[tab.dataset.view] || [tab.dataset.view, tab.dataset.view];
+      tab.textContent = `${label} (${data.counts[key] || 0})`;
+    });
   } catch {}
 }

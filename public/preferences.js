@@ -116,7 +116,6 @@ function applyQuickDefaults() {
   document.getElementById('quickCurrency').value = savedPreferences.salaryCurrency;
   document.getElementById('quickPeriod').value = savedPreferences.salaryPeriod;
   document.getElementById('quickUnknown').checked = savedPreferences.includeUnknownSalary;
-  document.querySelector('[data-view="recent"]').textContent = `Fresh · ${savedPreferences.freshDays} days`;
 }
 function extraQuery() {
   const params = new URLSearchParams(); const cities = document.getElementById('quickCities'); if (!cities) return '';
@@ -131,7 +130,7 @@ function extraQuery() {
 }
 function clearQuickFilters() {
   [selectCity,selectStack,selectRole,selectTier].forEach(select => { select.value = 'all'; });
-  selectSort.value = 'newest'; currentFilter = 'all'; currentSearch = ''; searchInput.value = '';
+  selectSort.value = 'freshness'; currentFilter = 'all'; currentSearch = ''; searchInput.value = '';
   document.querySelectorAll('#quickCities option').forEach(option => { option.selected = false; });
   document.getElementById('quickCompany').value = ''; document.getElementById('quickMode').value = 'all';
   document.getElementById('quickSalaryMin').value = ''; document.getElementById('quickSalaryMax').value = '';
