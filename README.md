@@ -19,6 +19,7 @@ See [deployment instructions](DEPLOYMENT.md). Vercel hosts the dashboard, Turso 
 - `npm run login`: open persistent headed Chrome tabs and sign into job sites manually.
 - `npm run scrape`: run the configured three-pass, search-only browser/feed scrape.
 - `npm run scrape:report`: print the latest scrape report.
+- `npm run check:env`: report configured integration variables without printing their values.
 - `npm run test:discord`: send a Discord test alert.
 - `npm run dev`: local development with automatic restart.
 
@@ -27,6 +28,8 @@ The dashboard is search-only. It does not submit applications automatically or s
 ## Browser scraper
 
 Use Node.js 24 or newer. After `npm ci`, run `npm run login`; it opens the installed Google Chrome directly, without Playwright controlling the login window, using the scraper's dedicated profile. Sign in manually in the tabs. If a site offers its own email sign-in, prefer that over Google OAuth; Google may reject sign-in from an automated browser. Do not retry or bypass Google's verification—skip that site if no supported sign-in is available. Close the login Chrome window before starting a scrape; the local `.browser-profile/` retains browser sessions and is ignored by Git. The scraper does not inspect passwords.
+
+Configure optional API, database, alert, and dashboard authentication variables in `.env`; run `npm run check:env` to see which integrations are configured. See [docs/TOKENS.md](docs/TOKENS.md) for credential setup. Use `DASHBOARD_USER` and `DASHBOARD_PASSWORD` for public dashboard Basic Auth; the legacy `APP_PASSWORD` remains supported.
 
 Run all configured passes:
 

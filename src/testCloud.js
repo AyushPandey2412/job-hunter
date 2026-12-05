@@ -23,7 +23,12 @@ const db = require('./db/database');
   assert.equal(state.running,false);
   assert.equal((await fetch(base+'/api/poll',{method:'POST',headers})).status,409);
   delete process.env.APP_PASSWORD;
+  process.env.DASHBOARD_USER='owner';
+  process.env.DASHBOARD_PASSWORD='test-dashboard-password';
   assert.equal((await fetch(base+'/api/health',{headers})).status,401);
+  const dashboardHeaders={Authorization:'Basic '+Buffer.from('owner:test-dashboard-password').toString('base64')};
+  assert.equal((await fetch(base+'/api/health',{headers:dashboardHeaders})).status,200);
+  assert.equal((await fetch(base+'/api/health',{headers:{Authorization:'Basic '+Buffer.from('wrong:test-dashboard-password').toString('base64')}})).status,401);
   console.log('PASS: cloud authentication fails closed, persisted scan status and independent worker routing');
  } finally {server.close();db.db.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

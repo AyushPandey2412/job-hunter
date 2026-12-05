@@ -7,11 +7,22 @@ const app = express();
 
 // Protect personal settings and application data on a public deployment.
 app.use((req, res, next) => {
-  if (!process.env.VERCEL && !process.env.APP_PASSWORD) return next();
-  const expected = process.env.APP_PASSWORD;
-  const supplied = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString().split(':').slice(1).join(':');
+  const expectedUser = process.env.DASHBOARD_USER || '';
+  const expectedPassword = process.env.DASHBOARD_PASSWORD || process.env.APP_PASSWORD || '';
+  if (!process.env.VERCEL && !expectedUser && !expectedPassword) return next();
+  const authorization = req.headers.authorization || '';
+  const encoded = authorization.match(/^Basic\s+(.+)$/i)?.[1] || '';
+  const decoded = Buffer.from(encoded, 'base64').toString('utf8');
+  const separator = decoded.indexOf(':');
+  const suppliedUser = separator < 0 ? '' : decoded.slice(0, separator);
+  const suppliedPassword = separator < 0 ? '' : decoded.slice(separator + 1);
   const crypto = require('crypto');
-  if (!expected || Buffer.byteLength(supplied) !== Buffer.byteLength(expected) || !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) {
+  const userMatches = !expectedUser || suppliedUser === expectedUser;
+  const suppliedBytes = Buffer.from(suppliedPassword);
+  const expectedBytes = Buffer.from(expectedPassword);
+  const passwordMatches = expectedBytes.length > 0 && suppliedBytes.length === expectedBytes.length &&
+    crypto.timingSafeEqual(suppliedBytes, expectedBytes);
+  if (!userMatches || !passwordMatches) {
     res.setHeader('WWW-Authenticate', 'Basic realm="Job Hunter"');
     return res.status(401).send('Sign in to Job Hunter');
   }

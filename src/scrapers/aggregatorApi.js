@@ -75,6 +75,11 @@ module.exports = {
   queries,
   async fetchJobs() {
     const jobs = [...await jsearch(), ...await adzuna()];
-    return { modified: true, jobs, totalAvailable: jobs.length };
+    const warnings = [];
+    if (!process.env.RAPIDAPI_KEY) warnings.push('JSearch skipped: RAPIDAPI_KEY missing');
+    if (!process.env.ADZUNA_APP_ID || !process.env.ADZUNA_APP_KEY) {
+      warnings.push('Adzuna skipped: ADZUNA_APP_ID or ADZUNA_APP_KEY missing');
+    }
+    return { modified: true, jobs, totalAvailable: jobs.length, warnings };
   }
 };
