@@ -1,0 +1,9 @@
+[
+  { "tenant": "nvidia", "site": "NVIDIAExternalCareerSite", "host": "nvidia.wd5.myworkdayjobs.com", "indiaLocationIds": [] },
+  { "tenant": "adobe", "site": "external_experienced", "host": "adobe.wd5.myworkdayjobs.com", "indiaLocationIds": [] },
+  { "tenant": "intel", "site": "External", "host": "intel.wd1.myworkdayjobs.com", "indiaLocationIds": [] },
+  { "tenant": "target", "site": "targetcareers", "host": "target.wd5.myworkdayjobs.com", "indiaLocationIds": [] },
+  { "tenant": "autodesk", "site": "Ext", "host": "autodesk.wd1.myworkdayjobs.com", "indiaLocationIds": [] },
+  { "tenant": "salesforce", "site": "External_Career_Site", "host": "salesforce.wd12.myworkdayjobs.com", "indiaLocationIds": [] },
+  { "tenant": "cisco", "site": "Cisco_Careers", "host": "cisco.wd5.myworkdayjobs.com", "indiaLocationIds": [] }
+]

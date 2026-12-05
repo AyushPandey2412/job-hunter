@@ -25,6 +25,7 @@ class DiscordService {
    * Formats and dispatches a rich embed to Discord
    */
   async sendJobAlert(job) {
+    if ((job.matchScore || 0) < 60) return false;
     const { url, channel } = this.resolveWebhook(job);
 
     if (!url) {

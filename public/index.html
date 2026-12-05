@@ -42,7 +42,15 @@
       </div>
     </header>
 
+    <details class="discovery-report" id="discoveryReport">
+      <summary id="discoverySummary">Source coverage: waiting for scan</summary>
+      <div id="discoverySources"></div>
+    </details>
+
     <!-- METRICS & FUNNEL ANALYTICS BAR -->
+    <label class="quality-filter" for="matchQuality">Match quality
+      <select id="matchQuality"><option value="all">All matches and review candidates</option><option value="strong">Strong matches</option><option value="possible">Possible matches</option><option value="insufficient-details">Missing details — review</option></select>
+    </label>
     <section class="metrics-grid">
       <div class="metric-card">
         <div class="metric-header">
@@ -313,5 +321,6 @@
   <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/dist/ag-grid-community.min.js"></script>
   <script src="preferences.js"></script>
   <script src="app.js"></script>
+  <script src="outreach.js"></script>
 </body>
 </html>

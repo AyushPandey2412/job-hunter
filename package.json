@@ -8,6 +8,7 @@
     "dev": "nodemon index.js",
     "test:discord": "node src/testDiscord.js",
     "poll": "node src/scrapers/manualPoll.js",
+    "import:jobs": "node src/scripts/importJobsCsv.js",
     "test": "node --test src/testDashboard.js src/testPreferences.js src/testCloud.js src/testMatching.js src/testDiscovery.js src/testOutreach.js src/testProfileFilter.js"
   },
   "keywords": [
