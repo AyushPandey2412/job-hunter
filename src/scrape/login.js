@@ -1,27 +1,66 @@
-const { openBrowser } = require('./browser');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
 const config = require('../../config/scrape.json');
+const { interpolate } = require('./adapters/browserAdapter');
 
 const sites = ['naukri', 'foundit', 'instahyre', 'wellfound', 'cutshort', 'hirist', 'internshala', 'glassdoor', 'indeed', 'linkedin'];
 
-async function main() {
-  if (process.argv.includes('--check')) {
+function buildLoginUrls() {
+  return sites.map(id => {
+    const site = config.sites[id];
+    return interpolate(site.urlTemplate, 'software engineer', 'Mumbai', 1, 7, site.pageSize);
+  });
+}
+
+async function findChromeExecutable() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    process.env['PROGRAMFILES(X86)'] && path.join(process.env['PROGRAMFILES(X86)'], 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe')
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    try {
+      await fs.access(candidate);
+      return candidate;
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'EACCES') throw error;
+    }
+  }
+  throw new Error('Google Chrome was not found. Set CHROME_PATH to the installed chrome.exe location.');
+}
+
+async function openManualLoginChrome() {
+  const executable = await findChromeExecutable();
+  const profile = path.resolve(process.cwd(), config.browser.profileDirectory);
+  await fs.mkdir(profile, { recursive: true });
+
+  const child = spawn(executable, [`--user-data-dir=${profile}`, '--new-window', ...buildLoginUrls()], {
+    detached: true,
+    stdio: 'ignore'
+  });
+  await new Promise((resolve, reject) => {
+    child.once('spawn', resolve);
+    child.once('error', reject);
+  });
+  child.unref();
+}
+
+async function main(argv = process.argv.slice(2)) {
+  if (argv.includes('--check')) {
     console.log(`Configured manual-login sites: ${sites.join(', ')}`);
     return;
   }
-  const context = await openBrowser();
-  console.log('Log in manually in these tabs. This tool never reads or stores passwords.');
-  for (const id of sites) {
-    const site = config.sites[id];
-    const url = site.urlTemplate
-      .replace('{query}', encodeURIComponent('software engineer'))
-      .replace('{location}', encodeURIComponent('Mumbai'));
-    const page = await context.newPage();
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: config.timeouts.navigationMs }).catch(error => {
-      console.warn(`[login] ${id}: ${error.message}`);
-    });
-  }
-  console.log('Close the Chromium window when finished; the persistent profile will retain your browser session.');
-  await context.waitForEvent('close');
+
+  await openManualLoginChrome();
+  console.log('Regular Chrome opened with the scraper profile. Sign in manually, then close this Chrome window before running the scraper.');
+  console.log('The login window is not controlled by Playwright. Passwords and Google verification are never read or bypassed.');
 }
 
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) {
+  main().catch(error => { console.error(`[login] ${error.message}`); process.exitCode = 1; });
+}
+
+module.exports = { buildLoginUrls, findChromeExecutable, openManualLoginChrome, main };

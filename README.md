@@ -26,7 +26,7 @@ The dashboard is search-only. It does not submit applications automatically or s
 
 ## Browser scraper
 
-Use Node.js 24 or newer. After `npm ci`, run `npm run login` and sign in manually in the tabs that open. If a site offers its own email sign-in, prefer that over Google OAuth; Google may reject sign-in from an automated browser. Do not retry or bypass Google's verification—skip that site if no supported sign-in is available. Close the login Chrome window before starting a scrape; the local `.browser-profile/` retains browser sessions and is ignored by Git. The scraper does not inspect passwords.
+Use Node.js 24 or newer. After `npm ci`, run `npm run login`; it opens the installed Google Chrome directly, without Playwright controlling the login window, using the scraper's dedicated profile. Sign in manually in the tabs. If a site offers its own email sign-in, prefer that over Google OAuth; Google may reject sign-in from an automated browser. Do not retry or bypass Google's verification—skip that site if no supported sign-in is available. Close the login Chrome window before starting a scrape; the local `.browser-profile/` retains browser sessions and is ignored by Git. The scraper does not inspect passwords.
 
 Run all configured passes:
 

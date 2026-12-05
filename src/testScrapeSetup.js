@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const scrape = require('../config/scrape.json');
 const profile = require('../config/profile.json');
 const { interpolate } = require('./scrape/adapters/browserAdapter');
+const { buildLoginUrls } = require('./scrape/login');
 
 test('scrape config exposes the three configured keyword passes', () => {
   assert.deepEqual(scrape.passes.map(pass => pass.id), ['core', 'domain', 'wide']);
@@ -26,4 +27,11 @@ test('browser page offsets use per-site results-per-page', () => {
 test('scrape reuses strict profile location rules', () => {
   assert.deepEqual(profile.locations.allowedOnsiteCities, ['Mumbai', 'Navi Mumbai', 'Thane']);
   assert.equal(profile.freshnessDays, 7);
+});
+
+test('manual login opens configured sites in regular Chrome', () => {
+  const urls = buildLoginUrls();
+  assert.equal(urls.length, 10);
+  assert.ok(urls.some(url => url.startsWith('https://www.linkedin.com/jobs/')));
+  assert.ok(urls.some(url => url.startsWith('https://www.naukri.com/')));
 });
