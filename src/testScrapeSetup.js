@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const scrape = require('../config/scrape.json');
 const profile = require('../config/profile.json');
-const { interpolate } = require('./scrape/adapters/browserAdapter');
+const { interpolate, interpolateSearchText } = require('./scrape/adapters/browserAdapter');
 const { buildLoginUrls } = require('./scrape/login');
 const { parseArgs, runWithConcurrency } = require('./scrape/run');
 
@@ -18,6 +18,14 @@ test('browser site templates interpolate query, location and page', () => {
   assert.match(url, /navi-mumbai/);
   assert.match(url, /pageNo=2/);
   assert.match(url, /jobAge=14/);
+});
+
+test('browser search boxes receive plain query and location text', () => {
+  const instahyre = interpolateSearchText(scrape.sites.instahyre.searchQueryTemplate, 'nodejs developer', 'Mumbai', 1);
+  const cutshort = interpolateSearchText(scrape.sites.cutshort.searchQueryTemplate, 'nodejs developer', 'Navi Mumbai', 1);
+  assert.equal(instahyre, 'nodejs developer');
+  assert.equal(cutshort, 'nodejs developer jobs in Navi Mumbai');
+  assert.ok(!instahyre.includes('%20'));
 });
 
 test('browser page offsets use per-site results-per-page', () => {

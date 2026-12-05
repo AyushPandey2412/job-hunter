@@ -165,6 +165,16 @@ function interpolate(template, keyword, location, pageNumber, freshnessDays = 7,
     .replaceAll('{daysSeconds}', String(freshnessDays * 86400));
 }
 
+function interpolateSearchText(template, keyword, location, pageNumber, freshnessDays = 7, pageSize = 1) {
+  return template
+    .replaceAll('{query}', keyword)
+    .replaceAll('{location}', location)
+    .replaceAll('{page}', String(pageNumber))
+    .replaceAll('{offset}', String((pageNumber - 1) * pageSize))
+    .replaceAll('{days}', String(freshnessDays))
+    .replaceAll('{daysSeconds}', String(freshnessDays * 86400));
+}
+
 function createBrowserAdapter(siteId) {
   const site = config.sites[siteId];
   if (!site || !site.selectors || (site.type !== 'company' && !site.urlTemplate)) throw new Error(`Missing browser site config: ${siteId}`);
@@ -181,7 +191,7 @@ function createBrowserAdapter(siteId) {
       }
       if (site.searchInput) {
         const searchField = page.locator(site.searchInput);
-        const searchQuery = interpolate(site.searchQueryTemplate || '{query} in {location}', keyword, location, pageNumber, freshnessDays, site.pageSize);
+        const searchQuery = interpolateSearchText(site.searchQueryTemplate || '{query} in {location}', keyword, location, pageNumber, freshnessDays, site.pageSize);
         await searchField.fill(searchQuery);
         await randomDelay();
         if (site.searchButton) {
@@ -311,4 +321,4 @@ function createBrowserAdapter(siteId) {
   };
 }
 
-module.exports = { createBrowserAdapter, collectStructured, fromStructured, inspectGate, interpolate, isNoResultsPage, parseFixture };
+module.exports = { createBrowserAdapter, collectStructured, fromStructured, inspectGate, interpolate, interpolateSearchText, isNoResultsPage, parseFixture };
