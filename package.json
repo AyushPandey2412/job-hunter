@@ -12,7 +12,7 @@
     "test:discord": "node src/testDiscord.js",
     "poll": "node src/scrapers/manualPoll.js",
     "import:jobs": "node src/scripts/importJobsCsv.js",
-    "test": "node --test src/testDashboard.js src/testPreferences.js src/testCloud.js src/testMatching.js src/testDiscovery.js src/testOutreach.js src/testProfileFilter.js src/testGmailAlerts.js src/testScrapeSetup.js src/testScrapeAdapters.js"
+    "test": "node --test src/testDashboard.js src/testPreferences.js src/testCloud.js src/testMatching.js src/testDiscovery.js src/testOutreach.js src/testProfileFilter.js src/testGmailAlerts.js src/testScrapeSetup.js src/testScrapeAdapters.js src/testScrapePipeline.js"
   },
   "keywords": [
     "job-scraper",

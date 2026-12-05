@@ -94,6 +94,24 @@ async function initSchema() {
       FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS scrape_runs (
+      id TEXT PRIMARY KEY,
+      started_at TEXT NOT NULL,
+      completed_at TEXT,
+      options_json TEXT NOT NULL DEFAULT '{}',
+      report_json TEXT NOT NULL DEFAULT '{}'
+    );
+
+    CREATE TABLE IF NOT EXISTS scrape_job_sources (
+      run_id TEXT NOT NULL,
+      job_id INTEGER NOT NULL,
+      source TEXT NOT NULL,
+      source_url TEXT NOT NULL,
+      PRIMARY KEY (run_id, job_id, source),
+      FOREIGN KEY (run_id) REFERENCES scrape_runs(id) ON DELETE CASCADE,
+      FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
+    );
+
     CREATE INDEX IF NOT EXISTS idx_jobs_fingerprint ON jobs(fingerprint);
     CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
     CREATE INDEX IF NOT EXISTS idx_jobs_discovered_at ON jobs(discovered_at);
@@ -117,7 +135,7 @@ async function initSchema() {
 // Seed on startup
 const ready = (async () => {
 await initSchema();
-const additions = { work_mode: "TEXT DEFAULT 'unknown'", salary_min: 'REAL', salary_max: 'REAL', salary_currency: "TEXT DEFAULT ''", salary_period: "TEXT DEFAULT ''", saved: 'INTEGER DEFAULT 0', notes: "TEXT DEFAULT ''" };
+const additions = { work_mode: "TEXT DEFAULT 'unknown'", salary_min: 'REAL', salary_max: 'REAL', salary_currency: "TEXT DEFAULT ''", salary_period: "TEXT DEFAULT ''", saved: 'INTEGER DEFAULT 0', notes: "TEXT DEFAULT ''", scrape_run_id: 'TEXT' };
 Object.assign(additions, { source_job_id: "TEXT DEFAULT ''", source_job_key: 'TEXT', match_quality: "TEXT DEFAULT 'possible'", match_reasons: "TEXT DEFAULT '[]'", required_qualifications: "TEXT DEFAULT ''", preferred_qualifications: "TEXT DEFAULT ''", availability: "TEXT DEFAULT 'unknown'", verified_at: 'TEXT' });
 const existing = new Set((await db.prepare('PRAGMA table_info(jobs)').all()).map(c => c.name));
 for (const [name, type] of Object.entries(additions)) if (!existing.has(name)) await db.exec(`ALTER TABLE jobs ADD COLUMN ${name} ${type}`);

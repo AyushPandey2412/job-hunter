@@ -16,10 +16,46 @@ See [deployment instructions](DEPLOYMENT.md). Vercel hosts the dashboard, Turso 
 
 - `npm test`: dashboard queries, preferences and HTTP behavior using isolated databases.
 - `npm run poll`: one scan with the current saved settings.
+- `npm run login`: open persistent headed Chrome tabs and sign into job sites manually.
+- `npm run scrape`: run the configured three-pass, search-only browser/feed scrape.
+- `npm run scrape:report`: print the latest scrape report.
 - `npm run test:discord`: send a Discord test alert.
 - `npm run dev`: local development with automatic restart.
 
 The dashboard is search-only. It does not submit applications automatically or send outreach.
+
+## Browser scraper
+
+Use Node.js 24 or newer. After `npm ci`, run `npm run login` and sign in manually in the tabs that open. If a site offers its own email sign-in, prefer that over Google OAuth; Google may reject sign-in from an automated browser. Do not retry or bypass Google's verification—skip that site if no supported sign-in is available. Close the login Chrome window before starting a scrape; the local `.browser-profile/` retains browser sessions and is ignored by Git. The scraper does not inspect passwords.
+
+Run all configured passes:
+
+```powershell
+npm run scrape
+```
+
+Options are passed after `--`:
+
+```powershell
+npm run scrape -- --pass=1
+npm run scrape -- --site=naukri,foundit
+npm run scrape -- --pages=5
+npm run scrape -- --dry-run
+npm run scrape -- --resume
+```
+
+`--dry-run` writes CSV/report/state output but does not touch the database or send Discord alerts. Normal runs use Turso when configured, otherwise the local SQLite database. CSV backups, selector screenshots, progress state and Markdown reports are written under ignored `scrape-output/`. `npm run scrape:report` prints the last saved report.
+
+Site URL templates and card selectors live in `config/scrape.json`. If a site reports `adapter broken`, inspect its screenshot in `scrape-output/debug/`, update that site's selector entries, then rerun it with `npm run scrape -- --site=<site-id>`. Fixture tests live in `src/testScrapeAdapters.js` and `test-fixtures/scrape/`.
+
+### Limits and risks
+
+- Search is read-only. The scraper never clicks apply/save/follow/connect/message controls and does not send email.
+- Respect each site's terms of service and rate limits. Public sites can block or restrict scraping accounts; LinkedIn and Indeed browser fallback carry account-restriction risk. JSearch is preferred when `RAPIDAPI_KEY` is configured.
+- The browser is headed so the user can see what is being read and manually complete login. CAPTCHA, OTP, login walls and paywalls are not bypassed; blocked sites are skipped and reported.
+- Close the manual-login Chrome window before running the scraper; only one Chrome process can use `.browser-profile/` at a time.
+- Selectors and public career feeds change. Reported counts may be zero when sites require login, block automated browsing, change markup, or return no matching listings. Unknown dates and salaries cannot be confidently verified.
+- The strict profile allows only Mumbai/Navi Mumbai/Thane onsite or hybrid listings and remote listings that explicitly name India/APAC/Asia/Worldwide/Anywhere/Global. Pass 3 searches a 14-day window, but the shared strict filter still rejects listings older than the profile's 7-day maximum.
 
 IBM and Amazon are scanned directly through their public career search feeds for India, with full descriptions and pagination (up to 5,000 listings per company per scan). Common titles such as Application Developer and Software Development Engineer map to the corresponding software role preferences. A source mentioning Java alongside React, Node or Python remains eligible unless the title specifically targets an excluded language. Jobs without stated experience are labeled as unknown.
 

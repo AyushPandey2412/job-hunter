@@ -1,0 +1,97 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const config = require('../config/scrape.json');
+const { inspectGate, parseFixture } = require('./scrape/adapters/browserAdapter');
+const feeds = require('./scrape/adapters/publicFeeds');
+
+const browserSites = [
+  'naukri', 'foundit', 'instahyre', 'wellfound', 'cutshort', 'hirist',
+  'internshala', 'glassdoor', 'indeed', 'linkedin', 'workatastartup', 'yc_jobs'
+];
+const apiSites = ['hn', 'remotive', 'himalayas', 'remoteok', 'weworkremotely', 'jobicy', 'jsearch'];
+
+for (const site of apiSites) {
+  test(`${site} adapter exposes the shared read-only fetch interface`, () => {
+    const adapter = require(`./scrape/adapters/${site}`);
+    assert.equal(adapter.siteId, site);
+    assert.equal(typeof adapter.fetch, 'function');
+  });
+}
+
+for (const site of browserSites) {
+  test(`${site} adapter extracts its saved HTML fixture`, () => {
+    const adapterName = site === 'yc_jobs' ? 'ycJobs' : site;
+    const adapter = require(`./scrape/adapters/${adapterName}`);
+    assert.equal(adapter.siteId, site);
+    assert.equal(typeof adapter.fetch, 'function');
+    const file = path.join(__dirname, '../test-fixtures/scrape', `${site}.html`);
+    const html = fs.readFileSync(file, 'utf8');
+    const jobs = parseFixture(html, site);
+    assert.ok(jobs.some(job => job.title === 'React Developer'), `No job extracted for ${site}`);
+    assert.ok(jobs.some(job => job.company === 'Acme'), `No company extracted for ${site}`);
+    assert.ok(jobs.every(job => job.url.startsWith('https://')));
+    assert.ok(config.sites[site].selectors.card);
+  });
+}
+
+test('company career pages use the generic schema and link adapter', () => {
+  const html = '<article><a href="/careers/roles/1"><h2>Node.js Developer</h2></a><span class="company">Acme</span><span class="location">Mumbai</span></article>';
+  const jobs = parseFixture(html, 'company_careers', 'https://acme.example/careers');
+  assert.equal(jobs[0].title, 'Node.js Developer');
+  assert.equal(jobs[0].company, 'Acme');
+  assert.equal(jobs[0].url, 'https://acme.example/careers/roles/1');
+  assert.equal(typeof require('./scrape/adapters/companyCareers').fetchCompany, 'function');
+});
+
+test('Remotive and Himalayas response fixtures normalize India eligibility', () => {
+  const remotive = JSON.parse(fs.readFileSync(path.join(__dirname, '../test-fixtures/scrape/remotive.json'), 'utf8'));
+  const himalayas = JSON.parse(fs.readFileSync(path.join(__dirname, '../test-fixtures/scrape/himalayas.json'), 'utf8'));
+  assert.equal(feeds.normalize(remotive, 'remotive', {
+    company: ['company_name'], title: ['title'], location: ['candidate_required_location'],
+    workType: ['job_type'], experience: ['seniority'], salary: ['salary'], posted: ['publication_date'],
+    url: ['url'], description: ['description']
+  }).location, 'India');
+  assert.match(feeds.normalize(himalayas, 'himalayas', {
+    company: ['companyName'], title: ['title'], location: ['locationRestrictions', 'location'],
+    workType: ['employmentType'], experience: ['experience'], salary: ['salary'], posted: ['pubDate'],
+    url: ['applicationLink'], description: ['description']
+  }).location, /India/);
+});
+
+test('RemoteOK, WWR, HN, Jobicy and JSearch fixtures are parsed', () => {
+  const fixture = name => fs.readFileSync(path.join(__dirname, '../test-fixtures/scrape', name), 'utf8');
+  const remoteOk = JSON.parse(fixture('remoteok.json'));
+  const jobicy = JSON.parse(fixture('jobicy.json'));
+  const jsearch = JSON.parse(fixture('jsearch.json'));
+  const hn = JSON.parse(fixture('hn.json'));
+  assert.equal(feeds.parseRemoteOk([remoteOk], 'node.js').length, 1);
+  assert.equal(feeds.parseWeWorkRemotely(fixture('weworkremotely.xml'), 'react').length, 1);
+  assert.equal(feeds.parseHnThread({ children: [hn] }, 'react').length, 1);
+  assert.equal(feeds.normalize(jobicy, 'jobicy', {
+    company: ['companyName'], title: ['jobTitle'], location: ['jobGeo'], workType: ['jobType'],
+    experience: ['jobLevel'], salary: ['annualSalary'], posted: ['pubDate'], url: ['url'], description: ['jobDescription']
+  }).title, 'Integration Engineer');
+  assert.equal(feeds.normalize(jsearch, 'LinkedIn', {
+    company: ['employer_name'], title: ['job_title'], location: ['job_city', 'job_state', 'job_country'],
+    workType: ['job_is_remote'], experience: ['job_required_experience'], salary: ['job_salary'],
+    posted: ['job_posted_at_datetime_utc'], url: ['job_apply_link'], description: ['job_description']
+  }).location, 'Mumbai, Maharashtra, India');
+});
+
+test('schema.org JSON-LD fixture maps into normalized jobs', () => {
+  const html = '<script type="application/ld+json">{"@type":"JobPosting","title":"Node.js Developer","hiringOrganization":{"name":"Acme"},"jobLocation":{"address":{"addressLocality":"Mumbai","addressCountry":"India"}},"datePosted":"2026-12-01","url":"https://example.com/job/1","description":"Node.js role"}</script>';
+  const jobs = parseFixture(html, 'naukri');
+  assert.equal(jobs[0].title, 'Node.js Developer');
+  assert.equal(jobs[0].company, 'Acme');
+  assert.match(jobs[0].location, /Mumbai/);
+});
+
+test('Google sign-in blocks are identified and are not bypassed', async () => {
+  const page = {
+    url: () => 'https://accounts.google.com/v3/signin/identifier',
+    locator: () => ({ innerText: async () => 'This browser or app may not be secure' })
+  };
+  assert.equal(await inspectGate(page), 'Google sign-in rejected this automated browser');
+});

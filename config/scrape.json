@@ -80,21 +80,24 @@
     },
     "indeed": {
       "enabled": true, "type": "browser", "loginRequired": true,
+      "pageSize": 10,
       "remoteIndiaQuery": true,
-      "urlTemplate": "https://in.indeed.com/jobs?q={query}&l={location}&fromage={days}&start={page}",
+      "urlTemplate": "https://in.indeed.com/jobs?q={query}&l={location}&fromage={days}&start={offset}",
       "selectors": { "card": "div.job_seen_beacon, li.css-5lfssm", "title": "h2.jobTitle a, a[data-jk]", "company": "[data-testid='company-name'], .companyName", "location": "[data-testid='text-location'], .companyLocation", "experience": "[class*='experience']", "salary": "[data-testid='attribute_snippet_testid'], .salary-snippet", "posted": "[data-testid='myJobsStateDate'], span.date", "link": "h2.jobTitle a, a[data-jk]", "description": ".job-snippet" }
     },
     "linkedin": {
       "enabled": true, "type": "browser", "loginRequired": true,
+      "pageSize": 25,
       "remoteIndiaQuery": true,
-      "urlTemplate": "https://www.linkedin.com/jobs/search/?keywords={query}&location={location}&f_TPR=r{daysSeconds}&start={page}",
-      "selectors": { "card": "li.jobs-search-results__list-item, .job-card-container", "title": ".job-card-list__title, .base-search-card__title", "company": ".job-card-container__company-name, .base-search-card__subtitle", "location": ".job-card-container__metadata-item, .base-search-card__metadata", "experience": "[class*='experience']", "salary": "[class*='salary']", "posted": "time, [class*='listed-date']", "link": "a.job-card-list__title, a.base-card__full-link", "description": ".jobs-description__content" }
+      "urlTemplate": "https://www.linkedin.com/jobs/search/?keywords={query}&location={location}&f_TPR=r{daysSeconds}&start={offset}",
+      "selectors": { "card": "li:has(.base-card__full-link), li:has(a[href*='/jobs/view/'])", "title": ".base-search-card__title, .job-card-list__title", "company": ".base-search-card__subtitle, .job-card-container__company-name", "location": ".job-search-card__location, .job-card-container__metadata-item", "experience": "[class*='experience']", "salary": "[class*='salary']", "posted": ".job-search-card__listdate, time, [class*='listed-date']", "link": "a.base-card__full-link, a[href*='/jobs/view/']", "description": ".jobs-description__content" }
     },
     "workatastartup": {
       "enabled": true, "type": "browser", "loginRequired": false,
       "remoteIndiaQuery": true,
-      "urlTemplate": "https://www.workatastartup.com/companies?query={query}&location={location}&page={page}",
-      "selectors": { "card": "[class*='JobCard'], article", "title": "h2, h3, [class*='title']", "company": "[class*='company'], [class*='name']", "location": "[class*='location']", "experience": "[class*='experience']", "salary": "[class*='salary']", "posted": "time, [class*='date']", "link": "a[href]", "description": "[class*='description']" }
+      "urlTemplate": "https://www.workatastartup.com/jobs/v2?role=eng",
+      "searchInput": "textarea",
+      "selectors": { "card": "a.group[href^='/jobs/']", "title": "h3", "company": "div.items-start > div p:first-child", "location": "p.line-clamp-2", "experience": "[class*='experience']", "salary": "[class*='salary']", "posted": "time, [class*='date']", "link": "a.group[href^='/jobs/']", "description": "[class*='description']" }
     },
     "yc_jobs": {
       "enabled": true, "type": "browser", "loginRequired": false,

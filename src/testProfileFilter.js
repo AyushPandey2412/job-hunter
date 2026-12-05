@@ -45,6 +45,8 @@ const cases = [
   ['SAP role', { ...base, title: 'SAP Developer', snippet: 'SAP ABAP' }, false],
   ['5 plus years', { ...base, snippet: 'React. 5+ years of experience required.' }, false],
   ['4 to 6 years', { ...base, snippet: 'Required: 4-6 years experience with Node.js.' }, false],
+  ['Card experience 5-7 Yrs', { ...base, snippet: 'React. Requires 5-7 Yrs experience.' }, false],
+  ['Card experience up to 3 Yrs', { ...base, snippet: 'React. Requires 0-3 Yrs experience.' }, true],
   ['Salary under 5', { ...base, salary: '3 LPA' }, false],
   ['Unpaid', { ...base, salary: 'Unpaid internship' }, false],
   ['Fee charging', { ...base, snippet: 'A placement fee is required to apply.' }, false],

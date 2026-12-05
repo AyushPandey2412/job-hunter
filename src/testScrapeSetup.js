@@ -18,6 +18,11 @@ test('browser site templates interpolate query, location and page', () => {
   assert.match(url, /jobAge=14/);
 });
 
+test('browser page offsets use per-site results-per-page', () => {
+  const url = interpolate('https://example.test?start={offset}', 'react', 'Mumbai', 2, 7, 25);
+  assert.equal(url, 'https://example.test?start=25');
+});
+
 test('scrape reuses strict profile location rules', () => {
   assert.deepEqual(profile.locations.allowedOnsiteCities, ['Mumbai', 'Navi Mumbai', 'Thane']);
   assert.equal(profile.freshnessDays, 7);
