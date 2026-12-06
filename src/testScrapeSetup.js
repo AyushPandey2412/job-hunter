@@ -34,13 +34,16 @@ test('browser search boxes receive plain query and location text', () => {
   assert.ok(!instahyre.includes('%20'));
 });
 
-test('all query paths normalize whitespace and decode accidental URL encoding', () => {
-  const query = '  React%2520developer   jobs ';
+test('all query paths normalize whitespace, URL encoding and trailing delimiters', () => {
+  const query = '  React%2520developer   jobs, ';
   assert.equal(normalizeSearchQuery(query), 'React developer jobs');
   assert.equal(normalizeSearchQuery('React%20developer'), 'React developer');
-  assert.match(interpolate(scrape.sites.naukri.urlTemplate, query, 'Mumbai', 1), /react%20developer%20jobs/i);
+  assert.equal(normalizeSearchQuery('product, engineer;'), 'product, engineer');
+  assert.match(interpolate(scrape.sites.naukri.urlTemplate, query, 'Mumbai', 1), /react%20developer%20jobs(?:&|$)/i);
   assert.doesNotMatch(interpolate(scrape.sites.naukri.urlTemplate, query, 'Mumbai', 1), /%25/i);
   assert.equal(interpolateSearchText('{query}', query, 'Mumbai', 1), 'React developer jobs');
+  const founditUrl = interpolate(scrape.sites.foundit.urlTemplate, 'node.js developer,', 'Navi Mumbai', 1);
+  assert.equal(new URL(founditUrl).searchParams.get('query'), 'node.js developer');
 });
 
 test('browser page offsets use per-site results-per-page', () => {

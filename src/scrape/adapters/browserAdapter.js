@@ -171,7 +171,7 @@ function normalizeSearchQuery(value) {
       break;
     }
   }
-  return query.replace(/\s+/g, ' ').trim();
+  return query.replace(/\s+/g, ' ').replace(/^[,;]+|[,;]+$/g, '').trim();
 }
 
 function interpolate(template, keyword, location, pageNumber, freshnessDays = 7, pageSize = 1) {
