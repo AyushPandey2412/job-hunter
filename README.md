@@ -20,6 +20,7 @@ See [deployment instructions](DEPLOYMENT.md). Vercel hosts the dashboard, Turso 
 - `npm run schedule:gate`: check the API schedule for a hosted workflow; it does not start a scan.
 - `npm run login`: open persistent headed Chrome tabs and sign into job sites manually.
 - `npm run scrape`: run the configured four keyword passes across 24-hour, 3-day and 7-day freshness tiers.
+- `npm run scrape:logs`: follow the latest scrape's live log from another terminal; press Ctrl+C to stop following.
 - `npm run scrape:report`: print the latest scrape report.
 - `npm run import:jobs -- <csv-path>`: filter, deduplicate and import a CSV of job listings.
 - `npm run check:env`: report configured integration variables without printing their values.
@@ -65,7 +66,7 @@ npm run scrape -- --resume
 
 `--workers=2` runs searches for up to two different sites at once (maximum 3). Searches for the same site remain sequential, and keyword passes remain ordered within each freshness tier. Keep in mind that higher concurrency may increase account-restriction or rate-limit risk. The single-run lock still prevents starting a second scraper process against the same profile/state.
 
-The terminal shows timestamped per-search progress as it runs. A per-run live log is also written to `scrape-output/live-<run-id>.log`; while the scraper is running, follow it from another PowerShell window with `Get-Content .\scrape-output\live-<run-id>.log -Wait`. When finished, `npm run scrape:report` prints the saved report.
+The terminal shows timestamped per-search progress as it runs. A per-run live log is also written to `scrape-output/live-<run-id>.log`. In another terminal, run `npm run scrape:logs` to show the latest 40 log lines and follow new progress as it happens; press Ctrl+C to stop following without stopping the scraper. When finished, `npm run scrape:report` prints the saved report.
 
 Each keyword pass searches its configured terms and local/India-remote locations within the selected freshness tiers, reads browser listings or public feeds, normalizes job details, applies the strict profile filters, scores eligible jobs, and deduplicates matching roles across sites and passes. The wide pass searches up to 14 days; listings older than the strict seven-day profile limit are rejected. Unknown posting dates use first-seen time and are marked estimated. Accepted jobs are saved to Turso when configured or local SQLite otherwise, with CSV and Markdown/JSON report backups. A Discord digest is sent only when configured and includes new jobs scoring 60 or higher. `--dry-run` writes CSV/report/state output but does not touch the database or send Discord alerts.
 
