@@ -213,6 +213,16 @@ function createBrowserAdapter(siteId) {
         const searchField = page.locator(site.searchInput);
         const searchQuery = interpolateSearchText(site.searchQueryTemplate || '{query} in {location}', keyword, location, pageNumber, freshnessDays, site.pageSize);
         await searchField.fill(searchQuery);
+        if (site.locationInput) {
+          if (/^remote\b/i.test(location) && site.remoteLocationText) {
+            const remoteOption = page.getByText(site.remoteLocationText, { exact: false }).last();
+            if (await remoteOption.count()) await remoteOption.click();
+          } else {
+            const locationField = page.locator(site.locationInput);
+            await locationField.fill(location);
+            await locationField.press('Enter');
+          }
+        }
         await randomDelay();
         if (site.searchButton) {
           await page.locator(site.searchButton).click();

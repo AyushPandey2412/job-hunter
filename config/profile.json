@@ -13,12 +13,12 @@
       "US only", "USA", "United States", "Canada", "UK", "United Kingdom",
       "Europe", "European Union", "EU", "EMEA", "LATAM", "Americas",
       "Australia", "must be authorized to work", "authorized to work",
-      "visa sponsorship required", "US work authorization", "timezone"
+      "visa sponsorship required", "US work authorization", "US timezone", "North American timezone"
     ]
   },
   "experience": {
     "maximumYears": 3,
-    "rejectedTerms": ["Senior", "Lead", "Staff", "Principal", "Architect", "Manager", "Director", "Head", "VP", "4+ years", "5+ years", "6+ years"]
+    "rejectedTerms": ["Senior", "Lead", "Staff", "Principal", "Architect", "Manager", "Director", "Head", "VP"]
   },
   "targetRoles": [
     "Full Stack", "Frontend", "React", "Next.js", "Backend", "Node.js", "MERN",

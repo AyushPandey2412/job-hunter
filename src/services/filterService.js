@@ -8,11 +8,20 @@ function escaped(value) {
 
 function includesPhrase(text, phrases) {
   const lower = text.toLowerCase();
-  return (phrases || []).find(value => lower.includes(String(value).toLowerCase()));
+  return (phrases || []).find(value => {
+    const phrase = String(value);
+    if (/^[A-Z]{2,3}$/.test(phrase)) {
+      return new RegExp(`(?:^|[^a-z0-9])${escaped(phrase)}(?:$|[^a-z0-9])`, 'i').test(text);
+    }
+    return lower.includes(phrase.toLowerCase());
+  });
 }
 
 function includesWord(text, value) {
-  return new RegExp(`(?:^|[^a-z0-9])${escaped(value)}(?:$|[^a-z0-9])`, 'i').test(text);
+  const words = String(value).split(/[^a-z0-9]+/i).filter(Boolean);
+  if (!words.length) return false;
+  const phrase = words.map(escaped).join('[^a-z0-9]*');
+  return new RegExp(`(?:^|[^a-z0-9])${phrase}(?:$|[^a-z0-9])`, 'i').test(text);
 }
 
 class FilterService {
@@ -20,8 +29,7 @@ class FilterService {
     return [
       job.location, job.candidate_required_location, job.locationRestrictions, job.jobGeo,
       job.locationsText, job.country, job.countryCode,
-      Array.isArray(job.additionalLocations) ? job.additionalLocations.join(' ') : '',
-      (job.snippet || '').slice(0, 600)
+      Array.isArray(job.additionalLocations) ? job.additionalLocations.join(' ') : ''
     ].filter(Boolean).join(' | ');
   }
 
@@ -33,12 +41,19 @@ class FilterService {
       }
     }
 
-    const ranges = text.matchAll(/(?:minimum|required)?\s*(\d{1,2})(?:\s*[-–—to]\s*(\d{1,2}))?\s*\+?\s*(?:years?|yrs?)\b[^.;\n]{0,80}?\b(?:experience|professional|required|minimum)\b/gi);
-    for (const match of ranges) {
-      const minimum = Number(match[1]);
-      const upper = match[2] ? Number(match[2]) : minimum;
-      if (minimum > profile.experience.maximumYears || upper > profile.experience.maximumYears) {
-        return { allowed: false, expLabel: `${minimum}-${upper || minimum} years`, reason: `Requires more than ${profile.experience.maximumYears} years` };
+    const patterns = [
+      /\b(?:experience|professional|minimum|required|at least)\s*(?:of\s*)?[:\-]?\s*(\d{1,2})(?:\s*[-–—]|\s+to\s+)(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b/gi,
+      /\b(?:experience|professional|minimum|required|at least)\s*(?:of\s*)?[:\-]?\s*(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b/gi,
+      /\b(\d{1,2})(?:\s*[-–—]|\s+to\s+)(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b[^.;\n]{0,80}?\b(?:experience|professional|required|minimum)\b/gi,
+      /\b(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b[^.;\n]{0,80}?\b(?:experience|professional|required|minimum)\b/gi
+    ];
+    for (const pattern of patterns) {
+      for (const match of text.matchAll(pattern)) {
+        const minimum = Number(match[1]);
+        const upper = Number(match[2] || match[1]);
+        if (minimum > profile.experience.maximumYears || upper > profile.experience.maximumYears) {
+          return { allowed: false, expLabel: `${minimum}-${upper} years`, reason: `Requires more than ${profile.experience.maximumYears} years` };
+        }
       }
     }
 
@@ -53,6 +68,7 @@ class FilterService {
     const snippet = (job.snippet || '').slice(0, 600);
     const description = `${title} ${snippet}`.toLowerCase();
     const locationText = this.locationText(job);
+    const eligibilityText = `${locationText} | ${snippet}`;
     const aiTitle = /\b(?:ai|gen(?:erative)? ai|llm|machine learning|mlops|python|fastapi|rag|langchain)\b/i.test(title);
     const track = job.track === 'ai_python' || job.track === 'fullstack'
       ? job.track
@@ -95,24 +111,26 @@ class FilterService {
       if (stack === 'C#' && /(?:^|[^a-z0-9])c#(?:$|[^a-z0-9])/i.test(description)) {
         return { matched: false, reason: 'Excluded blocked stack: C#', experienceLevel: exp.expLabel };
       }
-      if (!['Java-only', 'Spring'].includes(stack) && includesWord(description, stack)) {
+      if (stack === 'PHP-only' && /\bphp\b/i.test(description) && !/\b(?:javascript|node\.?js|react|typescript|python)\b/i.test(description)) {
+        return { matched: false, reason: 'Excluded blocked stack: PHP-only', experienceLevel: exp.expLabel };
+      }
+      if (!['Java-only', 'Spring', 'C#'].includes(stack) && includesWord(description, stack)) {
         return { matched: false, reason: `Excluded blocked stack: ${stack}`, experienceLevel: exp.expLabel };
       }
     }
 
-    const foreignOnly = includesPhrase(locationText, profile.locations.remoteRejectedPhrases);
-    if (foreignOnly) {
-      return { matched: false, reason: `Foreign-only location or eligibility: ${foreignOnly}`, experienceLevel: exp.expLabel };
-    }
-
     const allowedCity = citySettings.match(locationText, true);
-    const isRemote = !!(job.isRemote || job.remote || /\bremote\b|\bwork from home\b|\bwfh\b/i.test(locationText));
+    const isRemote = !!(job.isRemote || job.remote || /\bremote\b|\bwork from home\b|\bwfh\b/i.test(`${locationText} ${job.workType || ''}`));
     let normalizedLocation = '';
     let cityId = null;
     let cityPriority = 0;
 
     if (isRemote) {
-      const allowedRemote = includesPhrase(locationText, profile.locations.remoteAllowedPhrases);
+      const foreignOnly = includesPhrase(eligibilityText, profile.locations.remoteRejectedPhrases);
+      if (foreignOnly) {
+        return { matched: false, reason: `Foreign-only location or eligibility: ${foreignOnly}`, experienceLevel: exp.expLabel };
+      }
+      const allowedRemote = includesPhrase(eligibilityText, profile.locations.remoteAllowedPhrases);
       if (!allowedRemote) {
         return { matched: false, reason: 'Remote role does not explicitly allow India/APAC/Asia/worldwide', experienceLevel: exp.expLabel };
       }

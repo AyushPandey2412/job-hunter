@@ -66,8 +66,7 @@
   ],
   "remoteLocation": "remote India",
   "maxPagesPerQuery": 3,
-  "maxJobsPerSitePerPass": 45,
-  "maxRequestsPerSitePerPass": 100,
+  "maxRequestsPerSitePerPass": 120,
   "maxDetailPagesPerSitePerPass": 8,
   "maxCompanyPagesPerRun": 200,
   "timeouts": { "navigationMs": 30000, "selectorMs": 9000 },
@@ -93,7 +92,9 @@
       "searchInput": "input[placeholder*='skills or title']",
       "searchButton": "button:has-text('Search')",
       "searchQueryTemplate": "{query}",
-      "selectors": { "card": ".opportunity-card, .employer-info, [class*='opportunity'] article", "title": ".job-title, h2, h3", "company": ".company-name, .employer-name", "location": ".location, [class*='location']", "experience": ".experience, [class*='experience']", "salary": ".salary, [class*='salary']", "posted": ".posted, [class*='date']", "link": "a[href*='job'], a[href*='opportunit']", "description": ".job-description" }
+      "locationInput": "input[placeholder*='Enter cities']",
+      "remoteLocationText": "Work From Home",
+      "selectors": { "card": ".opportunity-card, .employer-info, [class*='opportunity'] article, [class*='OpportunityCard'], [class*='job-card'], [class*='JobCard'], [data-testid*='job-card'], [data-testid*='opportunity']", "title": ".job-title, [class*='job-title'], [class*='jobTitle'], h2, h3, h4", "company": ".company-name, .employer-name, [class*='company-name'], [class*='employer-name']", "location": ".location, [class*='location']", "experience": ".experience, [class*='experience']", "salary": ".salary, [class*='salary']", "posted": ".posted, [class*='date']", "link": "a[href*='job'], a[href*='opportunit']", "description": ".job-description, [class*='description']" }
     },
     "wellfound": {
       "enabled": true, "type": "browser", "loginRequired": true,
@@ -102,14 +103,14 @@
       "selectors": { "card": "div[data-test='StartupResult'], [class*='JobListing'], li[class*='job']", "title": "a[href*='/jobs/'], h2, h3", "company": "[data-test='StartupResult-name'], [class*='company']", "location": "[class*='location']", "experience": "[class*='experience']", "salary": "[class*='salary']", "posted": "time, [class*='date']", "link": "a[href*='/jobs/']", "description": "[class*='description']" }
     },
     "cutshort": {
-      "enabled": true, "type": "browser", "loginRequired": true,
+      "enabled": true, "type": "browser", "loginRequired": false,
       "remoteIndiaQuery": true,
-      "urlTemplate": "https://cutshort.io/jobs",
+      "urlTemplate": "https://cutshort.io/search-jobs",
       "searchInput": "input[placeholder*='Search for jobs']",
       "searchButton": "button:has-text('Search')",
       "searchQueryTemplate": "{query} jobs in {location}",
       "maxPagesPerQuery": 1,
-      "selectors": { "card": "div:has(> div > div > h3 > a[href*='/job/'])", "title": "h3 a[href*='/job/']", "company": "a[href*='/company/']", "location": "", "experience": "", "salary": "", "posted": "", "link": "a[href*='/job/']", "description": "" }
+      "selectors": { "card": "div:has(> div > div > h3 > a[href*='/job/']), article:has(a[href*='/job/'])", "title": "h2 a[href*='/job/'], h3 a[href*='/job/'], a[href*='/job/']", "company": "a[href*='/company/']", "location": "", "experience": "", "salary": "", "posted": "", "link": "a[href*='/job/']", "description": "" }
     },
     "hirist": {
       "enabled": true, "type": "browser", "loginRequired": true,

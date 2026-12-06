@@ -460,7 +460,8 @@ async function main(argv = process.argv.slice(2)) {
     const processCandidate = async (raw, siteId, passId, stats) => {
       stats.found++;
       state.totalFound++;
-      const job = normalizeJob(raw, siteId);
+      const passTrack = String(passId).endsWith('-ai_python') ? 'ai_python' : undefined;
+      const job = normalizeJob({ ...raw, track: raw.track || passTrack }, siteId);
       if (!job.company || !job.title || !job.url) {
         const reason = 'Missing company, title or URL';
         state.rejections[reason] = (state.rejections[reason] || 0) + 1;
@@ -615,9 +616,7 @@ async function main(argv = process.argv.slice(2)) {
           skippedRetry.set(siteId, { siteId, pass, keyword: query, location, pageNumber, adapter, company });
         } else {
           if (!result.jobs.length) stats.empty = true;
-          const siteConfig = config.sites[siteId];
-          const cap = siteConfig.maxJobsPerPass || config.maxJobsPerSitePerPass;
-          for (const raw of result.jobs.slice(0, Math.max(0, cap - stats.found))) await runCandidate(raw, siteId, passId, stats);
+          for (const raw of result.jobs) await runCandidate(raw, siteId, passId, stats);
         }
       } catch (error) {
         const status = error.response?.status || error.status;
@@ -691,19 +690,23 @@ async function main(argv = process.argv.slice(2)) {
           const adapter = require(`./adapters/${siteId === 'yc_jobs' ? 'ycJobs' : siteId}`);
           const locations = locationQueries(siteId, siteConfig);
           let processed = 0;
-          const maxJobs = siteConfig.maxJobsPerPass || config.maxJobsPerSitePerPass;
-          const maxRequests = siteConfig.maxRequestsPerPass || config.maxRequestsPerSitePerPass;
-          for (const keyword of pass.keywords) {
-            for (const location of locations) {
-              const maxPages = Math.min(options.pages || siteConfig.maxPagesPerQuery || config.maxPagesPerQuery, 20);
-              for (let pageNumber = 1; pageNumber <= maxPages; pageNumber++) {
-                if (processed >= maxRequests || ensureStats(state, pass.id, siteId).found >= maxJobs) break;
+          const configuredRequestBudget = siteConfig.maxRequestsPerPass || config.maxRequestsPerSitePerPass;
+          const maxRequests = Math.max(configuredRequestBudget, pass.keywords.length * locations.length);
+          const maxPages = Math.min(options.pages || siteConfig.maxPagesPerQuery || config.maxPagesPerQuery, 20);
+          // Search breadth first: query page 1 for every keyword/location before spending
+          // the remaining request budget on deeper pages. A broad first query must not
+          // starve all later keywords or cities.
+          for (let pageNumber = 1; pageNumber <= maxPages && processed < maxRequests; pageNumber++) {
+            for (const keyword of pass.keywords) {
+              for (const location of locations) {
+                if (processed >= maxRequests) break;
+                const taskKey = makeTaskKey(pass.id, siteId, normalizeSearchQuery(keyword), location, pageNumber);
+                const alreadyCompleted = completed.has(taskKey);
                 await processBrowserTask({ siteId, pass, keyword, location, pageNumber, adapter });
-                processed++;
+                if (!alreadyCompleted) processed++;
               }
-              if (processed >= maxRequests || ensureStats(state, pass.id, siteId).found >= maxJobs) break;
+              if (processed >= maxRequests) break;
             }
-            if (processed >= maxRequests || ensureStats(state, pass.id, siteId).found >= maxJobs) break;
           }
           const stats = ensureStats(state, pass.id, siteId);
           stats.empty = stats.found === 0;
@@ -739,8 +742,7 @@ async function main(argv = process.argv.slice(2)) {
                   return bucket === tier.name || tier.name === '7d' && bucket === 'expired';
                 });
                 fetched = tierResults.length;
-                const maxJobs = siteConfig.maxJobsPerPass || config.maxJobsPerSitePerPass;
-                for (const job of tierResults.slice(0, Math.max(0, maxJobs - stats.found))) {
+                for (const job of tierResults) {
                   if (siteId === 'jsearch' && options.sites?.some(site => ['linkedin', 'indeed'].includes(site)) &&
                       !options.sites.includes(String(job.source || '').toLowerCase())) continue;
                   await runCandidate(job, siteId, pass.id, stats);

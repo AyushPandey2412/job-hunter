@@ -12,14 +12,16 @@ function parsePostedDate(value, now = Date.now()) {
   if (/^(?:just now|moments? ago|today|less than a minute ago)$/i.test(text)) return new Date(now).toISOString();
   if (/^yesterday$/i.test(text)) return new Date(now - 86400000).toISOString();
 
-  const relative = text.match(/(\d+)\+?\s*(minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w)\s*(?:ago)?/i);
+  const relative = text.match(/(\d+)\+?\s*(minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w|months?|mos?|mo|years?|yrs?|y)\s*(?:ago)?/i);
   if (relative) {
     const unit = relative[2].toLowerCase();
     const units = {
       minute: 60000, minutes: 60000, min: 60000, mins: 60000, m: 60000,
       hour: 3600000, hours: 3600000, hr: 3600000, hrs: 3600000, h: 3600000,
       day: 86400000, days: 86400000, d: 86400000,
-      week: 604800000, weeks: 604800000, w: 604800000
+      week: 604800000, weeks: 604800000, w: 604800000,
+      month: 2592000000, months: 2592000000, mo: 2592000000, mos: 2592000000,
+      year: 31536000000, years: 31536000000, yr: 31536000000, yrs: 31536000000, y: 31536000000
     };
     return new Date(now - Number(relative[1]) * units[unit]).toISOString();
   }
