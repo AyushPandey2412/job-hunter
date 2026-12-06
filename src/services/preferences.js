@@ -9,17 +9,22 @@ async function refresh() {
   apply();
 }
 const ready = refresh();
-function apply() { Object.assign(config.filters, current); config.pollIntervalMinutes = current.pollIntervalMinutes; }
+function apply() {
+  const { targetLocations, ...filters } = current;
+  Object.assign(config.filters, filters);
+  config.pollIntervalMinutes = current.pollIntervalMinutes;
+}
 apply();
 module.exports = {
   ready, refresh,
   get: () => structuredClone(current),
   async save(input) {
     const next = {};
-    for (const key of ['targetRoles', 'targetKeywords', 'negativeKeywords', 'targetLocations', 'workModes']) {
+    for (const key of ['targetRoles', 'targetKeywords', 'negativeKeywords', 'workModes']) {
       if (!Array.isArray(input[key]) || input[key].length > 100 || input[key].some(v => typeof v !== 'string' || v.length > 100)) throw new Error(`Invalid ${key}`);
       next[key] = [...new Set(input[key].map(v => v.trim().toLowerCase()).filter(Boolean))];
     }
+    next.targetLocations = current.targetLocations;
     if (!next.workModes.length || next.workModes.some(v => !['remote', 'hybrid', 'onsite', 'unknown'].includes(v))) throw new Error('Choose valid work modes');
     for (const key of ['salaryMin', 'salaryMax']) { next[key] = input[key] === null || input[key] === '' ? null : Number(input[key]); if (next[key] !== null && (!Number.isFinite(next[key]) || next[key] < 0)) throw new Error('Invalid salary'); }
     if (next.salaryMin !== null && next.salaryMax !== null && next.salaryMin > next.salaryMax) throw new Error('Minimum salary exceeds maximum');
@@ -31,7 +36,7 @@ module.exports = {
     next.remoteScope = input.remoteScope || 'india';
     if (!['india','any'].includes(next.remoteScope)) throw new Error('Invalid remote eligibility');
     next.includeUnknownRemote = input.includeUnknownRemote === true;
-    next.freshDays = Number(input.freshDays); next.pollIntervalMinutes = Number(input.pollIntervalMinutes);
+    next.freshDays = Number(input.freshDays); next.pollIntervalMinutes = Number(input.pollIntervalMinutes ?? current.pollIntervalMinutes);
     next.minMatchScore = Number(input.minMatchScore);
     if (!Number.isInteger(next.freshDays) || next.freshDays < 1 || next.freshDays > 365 || ![5, 10].includes(next.pollIntervalMinutes) || !Number.isFinite(next.minMatchScore) || next.minMatchScore < 0 || next.minMatchScore > 100) throw new Error('Invalid age, interval or score');
     await service.db.prepare('INSERT INTO preferences VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET value = excluded.value').run(JSON.stringify(next));

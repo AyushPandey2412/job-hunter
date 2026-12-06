@@ -103,18 +103,26 @@ function parseFixture(html, siteId, pageUrl = `https://fixture.invalid/${siteId}
   return jobs;
 }
 
+async function selectorNode(root, selector) {
+  if (!selector) return null;
+  if (!root || typeof root.locator !== 'function') throw new TypeError('Expected a Playwright Page or Locator');
+  if (typeof root.elementHandle === 'function') {
+    const isRoot = await root.evaluate((element, value) => element.matches(value), selector);
+    if (isRoot) return root;
+  }
+  return root.locator(selector).first();
+}
+
 async function selectorText(root, selector) {
-  if (!selector) return '';
-  const isRoot = await root.evaluate((element, value) => element.matches(value), selector);
-  const node = isRoot ? root : root.locator(selector).first();
+  const node = await selectorNode(root, selector);
+  if (!node) return '';
   if (!await node.count()) return '';
   return (await node.innerText().catch(() => '')).trim();
 }
 
 async function selectorLink(root, selector, pageUrl) {
-  if (!selector) return '';
-  const isRoot = await root.evaluate((element, value) => element.matches(value), selector);
-  const node = isRoot ? root : root.locator(selector).first();
+  const node = await selectorNode(root, selector);
+  if (!node) return '';
   if (!await node.count()) return '';
   const href = await node.getAttribute('href');
   try { return href ? new URL(href, pageUrl).href : ''; } catch { return ''; }
@@ -154,10 +162,22 @@ async function randomDelay() {
   await new Promise(resolve => setTimeout(resolve, delay));
 }
 
+function normalizeSearchQuery(value) {
+  let query = String(value || '').trim();
+  for (let attempt = 0; attempt < 2 && /%[0-9a-f]{2}/i.test(query); attempt++) {
+    try {
+      query = decodeURIComponent(query);
+    } catch {
+      break;
+    }
+  }
+  return query.replace(/\s+/g, ' ').trim();
+}
+
 function interpolate(template, keyword, location, pageNumber, freshnessDays = 7, pageSize = 1) {
   const slug = value => encodeURIComponent(value.toLowerCase().replace(/\s+/g, '-'));
   return template
-    .replaceAll('{query}', encodeURIComponent(keyword))
+    .replaceAll('{query}', encodeURIComponent(normalizeSearchQuery(keyword)))
     .replaceAll('{location}', slug(location))
     .replaceAll('{page}', String(pageNumber))
     .replaceAll('{offset}', String((pageNumber - 1) * pageSize))
@@ -167,7 +187,7 @@ function interpolate(template, keyword, location, pageNumber, freshnessDays = 7,
 
 function interpolateSearchText(template, keyword, location, pageNumber, freshnessDays = 7, pageSize = 1) {
   return template
-    .replaceAll('{query}', keyword)
+    .replaceAll('{query}', normalizeSearchQuery(keyword))
     .replaceAll('{location}', location)
     .replaceAll('{page}', String(pageNumber))
     .replaceAll('{offset}', String((pageNumber - 1) * pageSize))
@@ -321,4 +341,4 @@ function createBrowserAdapter(siteId) {
   };
 }
 
-module.exports = { createBrowserAdapter, collectStructured, fromStructured, inspectGate, interpolate, interpolateSearchText, isNoResultsPage, parseFixture };
+module.exports = { createBrowserAdapter, collectStructured, fromStructured, inspectGate, interpolate, interpolateSearchText, isNoResultsPage, normalizeSearchQuery, parseFixture, selectorText, selectorLink };

@@ -30,6 +30,8 @@
       </div>
 
       <div class="nav-actions">
+        <button class="btn btn-secondary" id="btnCityManager" type="button">Target cities</button>
+        <button class="btn btn-secondary" id="btnSchedule" type="button">Scan schedule</button>
         <button class="btn btn-secondary" id="btnFilterModal">
           <i class="fa-solid fa-sliders"></i> Filter Rules
         </button>
@@ -41,6 +43,28 @@
         </button>
       </div>
     </header>
+
+    <dialog id="scanDialog" class="preferences-dialog settings-dialog scan-dialog" aria-labelledby="scanDialogTitle" aria-describedby="scanDialogHelp">
+      <h2 id="scanDialogTitle">Scan ATS</h2>
+      <p id="scanDialogHelp" class="helper-text">Choose one scan type. Both save accepted matches to the same database used by this table. Browser scans need this machine's logged-in Chrome profile; `npm run scrape` results also appear here after the scraper finishes and the dashboard refreshes. Select All (7d) to include matches older than 24 hours.</p>
+      <div class="scan-options">
+        <section class="scan-option">
+          <h3>API / career-feed scan</h3>
+          <p>Searches configured ATS APIs, public feeds, and career endpoints.</p>
+          <button class="btn btn-primary" id="btnRunApiScan" type="button">Run API scan</button>
+        </section>
+        <section class="scan-option">
+          <h3>Browser portal scan</h3>
+          <p>Uses headed Chrome to search logged-in job portals, then stores matches in the shared jobs table.</p>
+          <button class="btn btn-primary" id="btnRunBrowserScan" type="button">Run browser scan</button>
+          <p id="browserScanAvailability" class="helper-text"></p>
+        </section>
+      </div>
+      <p id="scanDialogStatus" role="status" aria-live="polite"></p>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btnCloseScanDialog" type="button">Close</button>
+      </div>
+    </dialog>
 
     <details class="discovery-report" id="discoveryReport">
       <summary id="discoverySummary">Source coverage: waiting for scan</summary>
@@ -118,11 +142,6 @@
               <select id="selectCity">
                 <option value="all">All Cities & Remote</option>
                 <option value="remote">🌐 100% Remote Only</option>
-                <option value="bengaluru">📍 Bengaluru / Bangalore</option>
-                <option value="mumbai">📍 Mumbai / Navi Mumbai</option>
-                <option value="hyderabad">📍 Hyderabad</option>
-                <option value="delhi">📍 Noida / Delhi NCR</option>
-                <option value="pune">📍 Pune</option>
               </select>
             </div>
 
@@ -232,10 +251,7 @@
           <div class="filter-chips">
             <button class="chip active" data-filter="all">All</button>
             <button class="chip" data-filter="remote"><i class="fa-solid fa-globe"></i> Remote</button>
-            <button class="chip" data-filter="bengaluru"><i class="fa-solid fa-map-pin"></i> Bengaluru</button>
-            <button class="chip" data-filter="mumbai"><i class="fa-solid fa-map-pin"></i> Mumbai</button>
-            <button class="chip" data-filter="hyderabad"><i class="fa-solid fa-map-pin"></i> Hyderabad</button>
-            <button class="chip" data-filter="delhi"><i class="fa-solid fa-map-pin"></i> Delhi/Noida</button>
+            <span id="dynamicCityChips" class="city-chip-list"></span>
             <button class="chip" data-filter="mnc"><i class="fa-solid fa-building"></i> MNCs</button>
             <button class="chip" data-filter="startup"><i class="fa-solid fa-rocket"></i> Startups</button>
             <button class="chip" data-filter="applied">Applied</button>
@@ -355,7 +371,7 @@
         </div>
         <div class="input-group">
           <label>Target Cities & Mode</label>
-          <input type="text" value="100% Remote, Bengaluru, Mumbai, Hyderabad, Noida, Delhi NCR" readonly>
+          <input type="text" id="targetCitySummary" value="Loading saved target cities…" readonly>
         </div>
         <div class="input-group">
           <label>Strictly Blocked / Excluded</label>
@@ -371,6 +387,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/ag-grid-community@33.3.2/dist/ag-grid-community.min.js"></script>
   <script src="preferences.js"></script>
+  <script src="citySchedule.js"></script>
   <script src="app.js"></script>
   <script src="outreach.js"></script>
 </body>

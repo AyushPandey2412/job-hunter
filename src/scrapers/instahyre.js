@@ -1,15 +1,16 @@
 const axios = require('axios');
+const citySettings = require('../services/citySettings');
 
 class InstahyreScraper {
   /**
    * Fetches verified Indian tech startup & product company jobs from Instahyre API.
    * Scans target tech stacks (ReactJS, Node.js, Python, Frontend, Full Stack)
-   * across target cities: Bangalore, Mumbai, Hyderabad, Noida, Delhi.
+   * across the currently enabled database-backed target cities.
    */
   async fetchJobs() {
     const warnings = [];
     const skillsToSearch = ['ReactJS', 'Node.js', 'Python', 'Frontend', 'Full Stack'];
-    const locationsToSearch = ['Bangalore', 'Mumbai', 'Hyderabad', 'Noida', 'Delhi'];
+    const locationsToSearch = citySettings.getEnabled().map(city => city.name);
     const allJobs = [];
     const seenIds = new Set();
 

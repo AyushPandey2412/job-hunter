@@ -1,5 +1,6 @@
 const axios = require('axios');
 const cheerio = require('cheerio');
+const citySettings = require('../services/citySettings');
 
 class IndeedRssScraper {
   /**
@@ -10,9 +11,8 @@ class IndeedRssScraper {
     const warnings = [];
     const jobs = [];
     const feedUrls = [
-      'https://in.indeed.com/rss?q=react+developer&l=India',
-      'https://in.indeed.com/rss?q=node+developer&l=Bangalore',
-      'https://www.indeed.com/rss?q=junior+developer+remote'
+      ...citySettings.getEnabled().map(city => `https://in.indeed.com/rss?q=${encodeURIComponent('react OR node developer')}&l=${encodeURIComponent(city.name)}`),
+      'https://in.indeed.com/rss?q=junior+developer+remote'
     ];
 
     for (const url of feedUrls) {

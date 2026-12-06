@@ -1,4 +1,5 @@
 const { axios, options, enrich, sections, listed } = require('./utils');
+const citySettings = require('../services/citySettings');
 function indiaFacet(facets) {
   for (const facet of facets || []) {
     const india = (facet.values || []).find(value => value.descriptor === 'India');
@@ -19,7 +20,8 @@ module.exports = {
     const base = 'https://' + host + '/wday/cxs/' + tenant + '/' + site;
     const jobs = [];
     let facets = {}, total = 0;
-    const searchText = 'India OR Mumbai OR Navi Mumbai OR Thane';
+    const searchLocations = new Set(citySettings.getEnabled().flatMap(city => [city.name, ...city.aliases]));
+    const searchText = ['India', ...searchLocations].join(' OR ');
     for (let offset = 0; offset < 3000; offset += 20) {
       const { data } = await axios.post(base + '/jobs', { appliedFacets: facets, limit: 20, offset, searchText }, options);
       if (!Array.isArray(data?.jobPostings)) throw new Error('Invalid Workday search response');

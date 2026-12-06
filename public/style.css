@@ -915,6 +915,27 @@ button:disabled { opacity: .6; cursor: default; }
 #companyShortcuts[hidden] { display: none; }
 #preferencesMessage { color: #fbbf24; }
 @media (max-width: 600px) { .preferences-fields { grid-template-columns: 1fr; } .preferences-dialog { padding: 18px; } #extraFilters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.settings-dialog { width: min(1040px, calc(100% - 24px)); }
+.scan-dialog { max-width: 760px; }
+.scan-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.scan-option { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px; border: 1px solid #334155; border-radius: 12px; }
+.scan-option h3, .scan-option p { margin: 0; }
+.scan-option p { flex: 1; color: #cbd5e1; }
+#scanDialogStatus { min-height: 1.5em; color: #fbbf24; }
+.city-manager-rows, .schedule-groups { display: grid; gap: 12px; }
+.city-manager-row, .schedule-card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 14px; border: 1px solid #334155; border-radius: 12px; }
+.city-manager-row .schedule-field, .schedule-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: #cbd5e1; font-size: 13px; }
+.city-manager-row input, .schedule-card input:not([type=checkbox]) { min-width: 0; }
+.schedule-card h3, .schedule-card .schedule-days, .schedule-card .schedule-tiers, .schedule-card .settings-actions, .schedule-card .helper-text { grid-column: 1 / -1; }
+.schedule-days, .schedule-tiers { display: flex; flex-wrap: wrap; gap: 12px; border: 1px solid #475569; padding: 10px; }
+.schedule-days label, .schedule-tiers label { display: inline-flex; gap: 6px; align-items: center; }
+.settings-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.city-chip-list { display: contents; }
+.schedule-history-list { max-height: 180px; overflow: auto; padding-left: 20px; color: #cbd5e1; }
+.settings-log ul { max-height: 220px; overflow: auto; padding-left: 20px; }
+.settings-log pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: #cbd5e1; }
+.task-command { max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border-radius: 8px; background: #0f172a; color: #cbd5e1; }
+@media (max-width: 640px) { .city-manager-row, .schedule-card, .scan-options { grid-template-columns: 1fr; } .schedule-card h3, .schedule-card .schedule-days, .schedule-card .schedule-tiers, .schedule-card .settings-actions, .schedule-card .helper-text { grid-column: 1; } }
 
 /* Compact, consistently aligned dashboard filters. */
 .filter-bar { padding: 20px; gap: 16px; }

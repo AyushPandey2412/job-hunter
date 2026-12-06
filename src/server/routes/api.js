@@ -2,19 +2,41 @@ const express = require('express');
 const router = express.Router();
 const dbService = require('../../db/database');
 const scheduler = require('../../services/scheduler');
-scheduler.onComplete = result => broadcastEvent('scan_completed', { newJobsFound: result.newJobsFound });
+const citySettings = require('../../services/citySettings');
+const scheduleService = require('../../services/scheduleService');
+scheduler.onComplete = result => broadcastEvent('scan_completed', {
+  group: 'api_sources', status: result.status, newJobsFound: result.newJobsFound
+});
 router.get('/scheduler', async (req, res) => {
-  if (!process.env.VERCEL) return res.json({ success: true, ...scheduler.status() });
+  const schedules = await scheduleService.getAll();
+  const savedSchedule = schedules.find(item => item.group === 'api_sources');
+  const lockedGroups = schedules.filter(item => Date.parse(item.lockExpiresAt || '') > Date.now()).map(item => item.group);
+  const runningGroups = [...new Set([...scheduler.runningGroups(), ...lockedGroups])];
+  if (!process.env.VERCEL) return res.json({
+    success: true, ...scheduler.status(), intervalMinutes: savedSchedule.intervalMinutes, runningGroups
+  });
   await preferences.ready;
   await preferences.refresh();
   const state = await require('../../services/cloudScanState').get();
   const started = Date.parse(state.lastStartedAt || '');
   const running = Number.isFinite(started) && started > Date.parse(state.lastCompletedAt || '1970-01-01') && Date.now() - started < 10 * 60000;
-  res.json({ success: true, ...state, running, intervalMinutes: preferences.get().pollIntervalMinutes, mode: 'github-actions', workflowUrl: 'https://github.com/AyushPandey2412/job-hunter/actions/workflows/job-cron.yml' });
+  res.json({
+    success: true, ...state, running, intervalMinutes: savedSchedule.intervalMinutes,
+    runningGroups: running ? [...new Set([...runningGroups, 'api_sources'])] : runningGroups,
+    mode: 'github-actions', workflowUrl: 'https://github.com/AyushPandey2412/job-hunter/actions/workflows/job-cron.yml'
+  });
 });
 router.get('/health', async (req, res) => res.json({ success: true }));
 const preferences = require('../../services/preferences');
-router.use(async (req, res, next) => { try { await preferences.ready; await preferences.refresh(); next(); } catch (error) { next(error); } });
+router.use(async (req, res, next) => {
+  try {
+    await preferences.ready;
+    await preferences.refresh();
+    await citySettings.ready();
+    await scheduleService.ready;
+    next();
+  } catch (error) { next(error); }
+});
 router.get('/view-counts', async (req, res) => {
   const days = preferences.get().freshDays;
   const counts = await dbService.db.prepare(`SELECT COUNT(*) AS companies,
@@ -34,6 +56,61 @@ router.get('/view-counts', async (req, res) => {
   res.json({ success: true, freshDays: days, counts });
 });
 router.get('/settings', async (req, res) => res.json({ success: true, settings: preferences.get() }));
+router.get('/cities', async (req, res) => res.json({ success: true, cities: citySettings.getAll() }));
+router.put('/cities', async (req, res) => {
+  try {
+    const cities = await citySettings.save(req.body.cities);
+    const recheck = await citySettings.recheck();
+    broadcastEvent('cities_updated', { count: cities.length, recheck });
+    res.json({ success: true, cities, recheck });
+  } catch (error) { res.status(400).json({ success: false, error: error.message }); }
+});
+router.post('/cities/recheck', async (req, res) => {
+  try { res.json({ success: true, result: await citySettings.recheck() }); }
+  catch (error) { res.status(500).json({ success: false, error: error.message }); }
+});
+router.get('/settings/log', async (req, res) => {
+  const limit = Math.min(200, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
+  const log = await dbService.db.prepare(`SELECT id, setting_key, old_value, new_value, created_at
+    FROM settings_log ORDER BY created_at DESC, id DESC LIMIT ?`).all(limit);
+  res.json({ success: true, log });
+});
+router.get('/schedule', async (req, res) => res.json({
+  success: true,
+  schedules: await scheduleService.getAll(),
+  history: await scheduleService.history(20),
+  mode: process.env.VERCEL ? 'github-actions' : 'local',
+  taskSchedulerCommand: process.env.VERCEL ? null : `schtasks /Create /SC MINUTE /MO 1 /TN "JobHunter schedule gate" /TR "\\"${process.execPath}\\" \\"${require('node:path').resolve(process.cwd(), 'src', 'scripts', 'scheduleTick.js')}\\""`,
+  workflowUrl: 'https://github.com/AyushPandey2412/job-hunter/actions/workflows/job-cron.yml'
+}));
+router.put('/schedule/:group', async (req, res) => {
+  try {
+    const schedule = await scheduleService.save(req.params.group, req.body);
+    if (!process.env.VERCEL) scheduler.reschedule();
+    broadcastEvent('schedule_updated', { group: req.params.group });
+    res.json({ success: true, schedule });
+  } catch (error) { res.status(400).json({ success: false, error: error.message }); }
+});
+router.post('/schedule/run', async (req, res) => {
+  const group = req.body.group;
+  if (!['api_sources', 'browser_scraper'].includes(group)) return res.status(400).json({ success: false, error: 'Choose a valid scan group' });
+  if (process.env.VERCEL) return res.status(409).json({ success: false, error: 'Cloud scans run through GitHub Actions. Use Run workflow to start one.' });
+  if (scheduler.isRunning()) return res.status(409).json({ success: false, error: 'A scan is already running' });
+  res.status(202).json({ success: true, message: 'Scan started in the background.' });
+  broadcastEvent('scan_started', { group });
+  const task = group === 'api_sources' ? scheduler.run(true) : scheduler.runBrowser(true);
+  task.then(result => {
+    if (group !== 'api_sources' || result.status !== 'complete') {
+      broadcastEvent('scan_completed', {
+        group, status: result.status, newJobsFound: result.newJobsFound, reason: result.reason
+      });
+    }
+  })
+    .catch(error => {
+      broadcastEvent('scan_completed', { group, status: 'failed', error: error.message });
+      console.error(`Manual ${group} scan failed:`, error.message);
+    });
+});
 router.use(require('./outreach'));
 router.get('/discovery-report', async (req, res) => res.json({ success: true, report: await require('../../services/scanReport').get() }));
 router.get('/rejections', async (req, res) => {
@@ -102,7 +179,8 @@ router.get('/jobs', async (req, res) => {
       salaryMin: req.query.salaryMin === undefined ? null : Number(req.query.salaryMin),
       salaryMax: req.query.salaryMax === undefined ? null : Number(req.query.salaryMax),
       salaryCurrency: req.query.salaryCurrency || 'INR', salaryPeriod: req.query.salaryPeriod || 'year',
-      includeUnknownSalary: req.query.includeUnknownSalary !== 'false', savedOnly: req.query.savedOnly === 'true' 
+      includeUnknownSalary: req.query.includeUnknownSalary !== 'false', savedOnly: req.query.savedOnly === 'true',
+      includeDisabledCities: req.query.includeDisabledCities === 'true'
     });
     res.json({ success: true, count: jobs.length, jobs });
   } catch (err) {
@@ -148,14 +226,15 @@ router.get('/stats', async (req, res) => {
 router.post('/poll', async (req, res) => {
   try {
     if (process.env.VERCEL) return res.status(409).json({ success: false, error: 'Cloud scans run through GitHub Actions. Use Run workflow to scan immediately.' });
-    if (scheduler.status().running) return res.status(409).json({ success: false, error: 'A scan is already running' });
+    if (scheduler.isRunning()) return res.status(409).json({ success: false, error: 'A scan is already running' });
     res.json({ success: true, message: 'Discovery cycle triggered in background.' });
-    // Run async
+    broadcastEvent('scan_started', { group: 'api_sources' });
     const result = await scheduler.run();
     if (result.discoveredJobs && result.discoveredJobs.length > 0) {
       broadcastEvent('new_jobs_found', result.discoveredJobs);
     }
   } catch (err) {
+    broadcastEvent('scan_completed', { group: 'api_sources', status: 'failed', error: err.message });
     console.error('Manual poll error:', err.message);
   }
 });

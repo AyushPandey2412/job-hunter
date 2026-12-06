@@ -3,13 +3,14 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const config = require('../../config/scrape.json');
 const { interpolate } = require('./adapters/browserAdapter');
+const citySettings = require('../services/citySettings');
 
 const sites = ['naukri', 'foundit', 'instahyre', 'wellfound', 'cutshort', 'hirist', 'internshala', 'glassdoor', 'indeed', 'linkedin'];
 
-function buildLoginUrls() {
+function buildLoginUrls(location = 'India') {
   return sites.map(id => {
     const site = config.sites[id];
-    return interpolate(site.urlTemplate, 'software engineer', 'Mumbai', 1, 7, site.pageSize);
+    return interpolate(site.urlTemplate, 'software engineer', location, 1, 7, site.pageSize);
   });
 }
 
@@ -33,11 +34,13 @@ async function findChromeExecutable() {
 }
 
 async function openManualLoginChrome() {
+  await citySettings.ready();
   const executable = await findChromeExecutable();
   const profile = path.resolve(process.cwd(), config.browser.profileDirectory);
   await fs.mkdir(profile, { recursive: true });
 
-  const child = spawn(executable, [`--user-data-dir=${profile}`, '--new-window', ...buildLoginUrls()], {
+  const location = citySettings.getEnabled()[0]?.name || 'India';
+  const child = spawn(executable, [`--user-data-dir=${profile}`, '--new-window', ...buildLoginUrls(location)], {
     detached: true,
     stdio: 'ignore'
   });

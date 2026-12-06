@@ -3,14 +3,12 @@ const fields = [
   ['targetRoles', 'Target roles (comma separated)', 'text'],
   ['targetKeywords', 'Skills / keywords (comma separated)', 'text'],
   ['negativeKeywords', 'Excluded title keywords (comma separated)', 'text'],
-  ['targetLocations', 'Cities to monitor (comma separated; add remote for location-independent remote jobs)', 'text'],
   ['salaryMin', 'Minimum salary', 'number'], ['salaryMax', 'Maximum salary', 'number'],
   ['salaryCurrency', 'Currency (INR, USD, etc.)', 'text'],
   ['salaryPeriod', 'Salary period', ['year', 'month', 'hour']],
   ['remoteScope', 'Remote eligibility (India or any region)', ['india', 'any']],
   ['freshDays', 'Fresh jobs cutoff (days)', 'number'],
   ['minMatchScore', 'Minimum match score (0–100)', 'number'],
-  ['pollIntervalMinutes', 'Scan interval (minutes)', ['5', '10']]
 ];
 function makeControl(id, labelText, type, parent) {
   const group = document.createElement('label'); group.className = 'select-group';
@@ -32,7 +30,7 @@ function initPreferencesUI() {
   const modal = document.createElement('dialog'); modal.id = 'preferencesDialog'; modal.className = 'preferences-dialog';
   const form = document.createElement('form'); form.id = 'preferencesForm';
   const heading = document.createElement('h2'); heading.textContent = 'Job preferences';
-  const help = document.createElement('p'); help.className = 'helper-text'; help.textContent = 'Saved preferences control future discovery. Quick filters only change the current table. Salary ranges use the selected currency and period; values are not converted. Existing jobs are kept.';
+  const help = document.createElement('p'); help.className = 'helper-text'; help.textContent = 'Saved preferences control future discovery. Manage enabled cities and scan schedules with the dashboard controls. Quick filters only change the current table. Salary ranges use the selected currency and period; values are not converted. Existing jobs are kept.';
   form.append(heading, help);
   const controls = document.createElement('div'); controls.className = 'preferences-fields'; form.append(controls);
   fields.forEach(([key, label, type]) => makeControl(`pref-${key}`, label, type, controls));
@@ -50,7 +48,7 @@ function initPreferencesUI() {
     event.preventDefault(); save.disabled = true; message.textContent = 'Saving…';
     try {
       const value = {};
-      fields.forEach(([key]) => { const raw = document.getElementById(`pref-${key}`).value; value[key] = ['targetRoles','targetKeywords','negativeKeywords','targetLocations'].includes(key) ? raw.split(',').map(s => s.trim()).filter(Boolean) : ['salaryMin','salaryMax'].includes(key) && raw === '' ? null : raw; });
+      fields.forEach(([key]) => { const raw = document.getElementById(`pref-${key}`).value; value[key] = ['targetRoles','targetKeywords','negativeKeywords'].includes(key) ? raw.split(',').map(s => s.trim()).filter(Boolean) : ['salaryMin','salaryMax'].includes(key) && raw === '' ? null : raw; });
       value.workModes = [...modes.querySelectorAll('input:checked')].map(input => input.value);
       value.includeUnknownSalary = document.getElementById('pref-unknownSalary').checked;
       value.includeUnknownRemote = document.getElementById('pref-unknownRemote').checked;
@@ -107,9 +105,6 @@ function fillPreferences() {
 }
 function applyQuickDefaults() {
   if (!savedPreferences) return;
-  const cities = document.getElementById('quickCities'); const previous = [...cities.selectedOptions].map(o => o.value);
-  cities.replaceChildren();
-  [...new Set([...savedPreferences.targetLocations.filter(c => c !== 'remote'), 'mumbai','bengaluru','hyderabad','delhi','noida','pune','chennai'])].forEach(city => { const option = new Option(city, city); option.selected = previous.includes(city); cities.add(option); });
   syncCityPicker();
   document.getElementById('quickSalaryMin').value = savedPreferences.salaryMin ?? '';
   document.getElementById('quickSalaryMax').value = savedPreferences.salaryMax ?? '';
@@ -135,7 +130,7 @@ function clearQuickFilters() {
   document.getElementById('quickCompany').value = ''; document.getElementById('quickMode').value = 'all';
   document.getElementById('quickSalaryMin').value = ''; document.getElementById('quickSalaryMax').value = '';
   document.getElementById('quickUnknown').checked = true;
-  filterChips.forEach(chip => chip.classList.toggle('active', chip.dataset.filter === 'all'));
+  setActiveFilterChip('all');
   gridApi?.setFilterModel(null); loadJobs();
 }
 async function saveJobDetails(job, change) {

@@ -1,5 +1,6 @@
 const config = require('../config');
 const profile = config.profile;
+const citySettings = require('./citySettings');
 
 function escaped(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -52,7 +53,6 @@ class FilterService {
     const snippet = (job.snippet || '').slice(0, 600);
     const description = `${title} ${snippet}`.toLowerCase();
     const locationText = this.locationText(job);
-    const lowerLocation = locationText.toLowerCase();
     const aiTitle = /\b(?:ai|gen(?:erative)? ai|llm|machine learning|mlops|python|fastapi|rag|langchain)\b/i.test(title);
     const track = job.track === 'ai_python' || job.track === 'fullstack'
       ? job.track
@@ -105,10 +105,11 @@ class FilterService {
       return { matched: false, reason: `Foreign-only location or eligibility: ${foreignOnly}`, experienceLevel: exp.expLabel };
     }
 
-    const allowedCities = profile.locations.allowedOnsiteCities;
-    const allowedCity = allowedCities.find(city => lowerLocation.includes(city.toLowerCase()));
+    const allowedCity = citySettings.match(locationText, true);
     const isRemote = !!(job.isRemote || job.remote || /\bremote\b|\bwork from home\b|\bwfh\b/i.test(locationText));
     let normalizedLocation = '';
+    let cityId = null;
+    let cityPriority = 0;
 
     if (isRemote) {
       const allowedRemote = includesPhrase(locationText, profile.locations.remoteAllowedPhrases);
@@ -116,10 +117,13 @@ class FilterService {
         return { matched: false, reason: 'Remote role does not explicitly allow India/APAC/Asia/worldwide', experienceLevel: exp.expLabel };
       }
       normalizedLocation = 'India-remote';
+      cityId = 'remote';
     } else if (allowedCity) {
-      normalizedLocation = allowedCity;
+      normalizedLocation = allowedCity.name;
+      cityId = allowedCity.id;
+      cityPriority = allowedCity.priority;
     } else {
-      return { matched: false, reason: `Location outside Mumbai, Navi Mumbai, Thane or India: ${job.location || 'Unspecified'}`, experienceLevel: exp.expLabel };
+      return { matched: false, reason: `Location outside enabled target cities or India: ${job.location || 'Unspecified'}`, experienceLevel: exp.expLabel };
     }
 
     if (job.postedAt) {
@@ -154,7 +158,7 @@ class FilterService {
       : [];
     let score = 20;
     if (targetRoles.some(role => includesWord(title, role))) score += 25;
-    if (normalizedLocation === 'India-remote' || ['Mumbai', 'Navi Mumbai', 'Thane'].includes(normalizedLocation)) score += 20;
+    if (normalizedLocation === 'India-remote' || allowedCity) score += 20;
     score += Math.min(35, matchedSkills.length * 5);
     if (exp.expLabel !== 'Experience not specified') score += 10;
     if (job.postedAt) score += 5;
@@ -174,6 +178,8 @@ class FilterService {
       label,
       isRemote,
       normalizedLocation,
+      cityId,
+      cityPriority,
       experienceLevel: exp.expLabel,
       matchedSkills,
       skillGaps,

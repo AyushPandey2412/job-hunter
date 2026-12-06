@@ -10,9 +10,12 @@ let allJobs = [];
 const jobsListEl = document.getElementById('jobsList');
 const rejectionListEl = document.getElementById('rejectionList');
 const searchInput = document.getElementById('searchInput');
-const filterChips = document.querySelectorAll('.chip[data-filter]');
 const btnScanNow = document.getElementById('btnScanNow');
 const scanIcon = document.getElementById('scanIcon');
+const scanDialog = document.getElementById('scanDialog');
+const scanApiButton = document.getElementById('btnRunApiScan');
+const scanBrowserButton = document.getElementById('btnRunBrowserScan');
+const scanDialogStatus = document.getElementById('scanDialogStatus');
 const companyCloud = document.getElementById('companyCloud');
 const companiesCount = document.getElementById('companiesCount');
 const resultsCount = document.getElementById('resultsCount');
@@ -60,12 +63,14 @@ const btnCloseFilterModalBtn = document.getElementById('btnCloseFilterModalBtn')
 // ----------------------------------------------------------------------------
 document.addEventListener('DOMContentLoaded', () => {
   initPreferencesUI();
+  initCityScheduleUI();
   initGrid();
   loadStats();
   loadJobs();
   loadCompanies();
   loadScheduler();
 
+  setupScanDialog();
   initSSE();
   setupEventListeners();
 });
@@ -160,6 +165,9 @@ async function loadJobs() {
 
     if (currentSearch) {
       url += `&search=${encodeURIComponent(currentSearch)}`;
+    }
+    if (typeof includeDisabledCitiesChecked === 'function' && includeDisabledCitiesChecked()) {
+      url += '&includeDisabledCities=true';
     }
 
     const res = await fetch(url);
@@ -304,7 +312,10 @@ function renderRejections(rejections) {
   const body = table.createTBody();
   for (const rejection of rejections) {
     const row = body.insertRow();
-    [rejection.title, rejection.company_name, rejection.location, rejection.source, rejection.reason].forEach(value => {
+    const reason = rejection.location_eligible
+      ? `Location now eligible under current city settings. Other filters still need review. Original: ${rejection.reason}`
+      : rejection.reason;
+    [rejection.title, rejection.company_name, rejection.location, rejection.source, reason].forEach(value => {
       const cell = row.insertCell();
       cell.textContent = value || '—';
     });
@@ -324,14 +335,69 @@ function renderRejections(rejections) {
   rejectionListEl.append(table);
 }
 let cloudWorkflowUrl = null;
+function updateScanControls(runningGroups = []) {
+  const isRunning = runningGroups.length > 0;
+  scanApiButton.disabled = isRunning;
+  scanBrowserButton.disabled = isRunning || !!cloudWorkflowUrl;
+  scanApiButton.textContent = cloudWorkflowUrl ? 'Open GitHub Actions' : 'Run API scan';
+  document.getElementById('browserScanAvailability').textContent = cloudWorkflowUrl
+    ? 'Browser scans are available only from a local machine with the Chrome profile.'
+    : 'Runs on this machine and requires the scraper Chrome window to stay open.';
+}
+
+function setupScanDialog() {
+  btnScanNow.addEventListener('click', () => {
+    scanDialogStatus.textContent = '';
+    updateScanControls([]);
+    if (!scanDialog.open) scanDialog.showModal();
+  });
+  document.getElementById('btnCloseScanDialog').addEventListener('click', () => scanDialog.close());
+  scanApiButton.addEventListener('click', () => {
+    if (cloudWorkflowUrl) {
+      window.open(cloudWorkflowUrl, '_blank', 'noopener,noreferrer');
+      scanDialogStatus.textContent = 'Opened GitHub Actions. Choose Run workflow there to start the API scan.';
+      return;
+    }
+    startScan('api_sources');
+  });
+  scanBrowserButton.addEventListener('click', () => startScan('browser_scraper'));
+}
+
+async function startScan(group) {
+  const scanName = group === 'api_sources' ? 'API / career-feed' : 'Browser portal';
+  updateScanControls(['starting']);
+  scanDialogStatus.textContent = `Starting ${scanName.toLowerCase()} scan…`;
+  try {
+    const response = await fetch('/api/schedule/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ group })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'Unable to start scan');
+    scanDialogStatus.textContent = `${scanName} scan started. Matching jobs will appear in the table when saved.`;
+    await loadScheduler();
+  } catch (error) {
+    scanDialogStatus.textContent = error.message;
+    await loadScheduler();
+  }
+}
+
 async function loadScheduler() {
   loadDiscoveryReport();
   try {
     const response = await fetch('/api/scheduler'); const state = await response.json();
     cloudWorkflowUrl = state.workflowUrl || null;
-    btnScanNow.title = cloudWorkflowUrl ? 'Open GitHub to run a scan' : 'Scan now';
-    document.getElementById('engineStatus').textContent = state.running ? 'Scanning job boards…' : `Every ${state.intervalMinutes} min · ${state.error ? 'Last scan failed' : state.lastCompletedAt ? 'Last scan ' + formatTimeAgo(state.lastCompletedAt) : 'Waiting for first scan'}`;
-    btnScanNow.disabled = state.running; scanIcon.classList.toggle('fa-spin', state.running);
+    const runningGroups = state.runningGroups || (state.running ? ['api_sources'] : []);
+    const isRunning = runningGroups.length > 0;
+    const runningLabel = runningGroups.map(group => group === 'browser_scraper' ? 'browser portals' : 'API sources').join(' + ');
+    btnScanNow.title = cloudWorkflowUrl ? 'Choose a scan type' : 'Choose API or browser scan';
+    document.getElementById('engineStatus').textContent = isRunning
+      ? `Scanning ${runningLabel}…`
+      : `Every ${state.intervalMinutes} min · ${state.error ? 'Last scan failed' : state.lastCompletedAt ? 'Last scan ' + formatTimeAgo(state.lastCompletedAt) : 'Waiting for first scan'}`;
+    btnScanNow.disabled = isRunning;
+    scanIcon.classList.toggle('fa-spin', isRunning);
+    updateScanControls(runningGroups);
   } catch {}
 }
 async function loadDiscoveryReport() {
@@ -376,12 +442,18 @@ async function updateStatus(jobId, newStatus) {
   }
 }
 
+function setActiveFilterChip(value) {
+  document.querySelectorAll('.filter-bar > .filter-chips .chip[data-filter]').forEach(chip => {
+    chip.classList.toggle('active', chip.dataset.filter === value);
+  });
+}
+
 function setupEventListeners() {
   document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
     currentView = button.dataset.view;
     document.getElementById('companyShortcuts').hidden = currentView !== 'companies';
     currentFilter = 'all';
-    filterChips.forEach(chip => chip.classList.toggle('active', chip.dataset.filter === 'all'));
+    setActiveFilterChip('all');
     document.querySelectorAll('[data-view]').forEach(tab => { tab.classList.toggle('active', tab === button); tab.setAttribute('aria-selected', String(tab === button)); });
     loadJobs();
   }));
@@ -449,21 +521,20 @@ function setupEventListeners() {
   });
 
   // Filter Chips (Quick sync with dropdowns)
-  filterChips.forEach(chip => {
-    chip.addEventListener('click', () => {
-      filterChips.forEach(c => c.classList.remove('active'));
-      chip.classList.add('active');
-      const val = chip.getAttribute('data-filter');
+  document.querySelector('.filter-bar > .filter-chips')?.addEventListener('click', event => {
+      const chip = event.target.closest('.chip[data-filter]');
+      if (!chip) return;
+      setActiveFilterChip(chip.dataset.filter);
+      const val = chip.dataset.filter;
       currentFilter = val;
 
-      if (['all', 'remote', 'bengaluru', 'mumbai', 'hyderabad', 'delhi'].includes(val)) {
+      if (val === 'all' || val === 'remote' || [...selectCity.options].some(option => option.value === val)) {
         document.querySelectorAll('#quickCities option').forEach(option => { option.selected = false; });
         if (selectCity) selectCity.value = val;
       } else if (['mnc', 'startup'].includes(val)) {
         if (selectTier) selectTier.value = val;
       }
       loadJobs();
-    });
   });
 
   // Search input debounced
@@ -474,30 +545,6 @@ function setupEventListeners() {
       currentSearch = e.target.value.trim();
       loadJobs();
     }, 250);
-  });
-
-  // Scan Now
-  btnScanNow.addEventListener('click', async () => {
-    if (cloudWorkflowUrl) { window.open(cloudWorkflowUrl, '_blank', 'noopener,noreferrer'); return; }
-    btnScanNow.disabled = true;
-    scanIcon.classList.add('fa-spin');
-
-    try {
-      const response = await fetch('/api/poll', { method: 'POST' });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error);
-      loadScheduler();
-      setTimeout(() => {
-        loadStats();
-        loadJobs();
-        btnScanNow.disabled = false;
-        scanIcon.classList.remove('fa-spin');
-      }, 4000);
-    } catch (err) {
-      document.getElementById('feedMessage').textContent = err.message;
-      btnScanNow.disabled = false;
-      scanIcon.classList.remove('fa-spin');
-    }
   });
 
   // Discord Modal
@@ -569,7 +616,27 @@ function setupEventListeners() {
 // REAL-TIME SERVER-SENT EVENTS (SSE)
 // ----------------------------------------------------------------------------
 function initSSE() {
-  // Refresh the dashboard without keeping a serverless function open.
+  if (typeof EventSource !== 'undefined') {
+    const events = new EventSource('/api/stream');
+    events.addEventListener('scan_started', event => {
+      const { group } = JSON.parse(event.data);
+      scanDialogStatus.textContent = `${group === 'browser_scraper' ? 'Browser portal' : 'API / career-feed'} scan started.`;
+      loadScheduler();
+    });
+    events.addEventListener('scan_completed', event => {
+      const result = JSON.parse(event.data);
+      if (result.status === 'failed') scanDialogStatus.textContent = `${result.group} scan failed: ${result.error || 'See server logs.'}`;
+      else if (result.status === 'skipped') scanDialogStatus.textContent = `${result.group} scan was skipped (${result.reason || 'already running'}).`;
+      else scanDialogStatus.textContent = `${result.group === 'browser_scraper' ? 'Browser portal' : 'API / career-feed'} scan finished. Refreshing saved jobs…`;
+      loadJobs();
+      loadStats();
+      loadScheduler();
+    });
+    events.addEventListener('new_jobs_found', () => {
+      loadJobs();
+      loadStats();
+    });
+  }
   setInterval(() => { loadJobs(); loadStats(); loadScheduler(); }, 60000);
 }
 

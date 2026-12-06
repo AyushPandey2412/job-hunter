@@ -11,7 +11,7 @@ test('Workday reads subsequent pages without inventing publication dates', async
   const offsets = [];
   axios.post = async (_url, body) => {
     offsets.push(body.offset);
-    assert.equal(body.searchText, 'India OR Mumbai OR Navi Mumbai OR Thane');
+    assert.equal(body.searchText, 'India OR Mumbai OR Bombay OR Navi Mumbai OR New Bombay OR Thane');
     return { data: { total: 21, jobPostings: Array.from({ length: body.offset === 0 ? 20 : 1 }, (_, i) => ({
       title: 'Software Engineer', locationsText: 'Mumbai', externalPath: `/job/${body.offset + i}`
     })) } };

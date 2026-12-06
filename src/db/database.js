@@ -114,6 +114,7 @@ async function initSchema() {
       reason TEXT NOT NULL,
       track TEXT,
       posted_at TEXT,
+      location_eligible INTEGER NOT NULL DEFAULT 0,
       recorded_at TEXT DEFAULT (datetime('now')),
       UNIQUE(run_id, source, job_url, reason),
       FOREIGN KEY (run_id) REFERENCES scrape_runs(id) ON DELETE CASCADE
@@ -127,6 +128,48 @@ async function initSchema() {
       PRIMARY KEY (run_id, job_id, source),
       FOREIGN KEY (run_id) REFERENCES scrape_runs(id) ON DELETE CASCADE,
       FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS settings_cities (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      aliases TEXT NOT NULL DEFAULT '[]',
+      priority INTEGER NOT NULL DEFAULT 100,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS settings_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      setting_key TEXT NOT NULL,
+      old_value TEXT,
+      new_value TEXT,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS settings_schedule (
+      group_id TEXT PRIMARY KEY,
+      config_json TEXT NOT NULL,
+      updated_at TEXT DEFAULT (datetime('now')),
+      last_started_at TEXT,
+      last_completed_at TEXT,
+      failure_count INTEGER NOT NULL DEFAULT 0,
+      backoff_until TEXT,
+      lock_token TEXT,
+      lock_expires_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS schedule_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      group_id TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      completed_at TEXT,
+      status TEXT NOT NULL,
+      jobs_found INTEGER NOT NULL DEFAULT 0,
+      summary_json TEXT NOT NULL DEFAULT '{}',
+      error TEXT,
+      lock_token TEXT NOT NULL
     );
 
     CREATE INDEX IF NOT EXISTS idx_jobs_fingerprint ON jobs(fingerprint);
@@ -148,6 +191,23 @@ async function initSchema() {
   for (const comp of config.companies) {
     await insertComp.run(comp.name, comp.token, comp.ats, comp.tier, null);
   }
+
+  const cityAliases = { Mumbai: ['Bombay'], 'Navi Mumbai': ['New Bombay'], Thane: [] };
+  const insertCity = db.prepare(`INSERT INTO settings_cities (id, name, aliases, priority, enabled)
+    VALUES (?, ?, ?, ?, 1) ON CONFLICT(id) DO NOTHING`);
+  for (const [index, name] of config.profile.locations.allowedOnsiteCities.entries()) {
+    const id = name.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    await insertCity.run(id, name, JSON.stringify([name, ...(cityAliases[name] || [])]), (index + 1) * 10);
+  }
+  const defaultSchedule = {
+    api_sources: { enabled: true, intervalMinutes: 30, activeHours: { start: '00:00', end: '23:59' }, timezone: 'Asia/Kolkata', days: [0, 1, 2, 3, 4, 5, 6], tiers: ['24h', '3d', '7d'] },
+    browser_scraper: { enabled: false, intervalMinutes: 360, activeHours: { start: '09:00', end: '21:00' }, timezone: 'Asia/Kolkata', days: [1, 2, 3, 4, 5, 6], tiers: ['24h', '3d', '7d'] }
+  };
+  const insertSchedule = db.prepare(`INSERT INTO settings_schedule (group_id, config_json)
+    VALUES (?, ?) ON CONFLICT(group_id) DO NOTHING`);
+  for (const [group, schedule] of Object.entries(defaultSchedule)) {
+    await insertSchedule.run(group, JSON.stringify(schedule));
+  }
 }
 
 // Seed on startup
@@ -163,11 +223,39 @@ const additions = {
   availability: "TEXT DEFAULT 'unknown'", verified_at: 'TEXT',
   freshness_bucket: "TEXT NOT NULL DEFAULT '7d'", posted_estimated: 'INTEGER NOT NULL DEFAULT 0',
   first_seen_at: 'TEXT', track: "TEXT NOT NULL DEFAULT 'fullstack'",
-  fit_label: "TEXT NOT NULL DEFAULT 'good fit'", skill_gaps: "TEXT NOT NULL DEFAULT '[]'"
+  fit_label: "TEXT NOT NULL DEFAULT 'good fit'", skill_gaps: "TEXT NOT NULL DEFAULT '[]'",
+  city_id: 'TEXT', city_priority: 'INTEGER NOT NULL DEFAULT 0'
 };
 const existing = new Set((await db.prepare('PRAGMA table_info(jobs)').all()).map(c => c.name));
 for (const [name, type] of Object.entries(additions)) if (!existing.has(name)) await db.exec(`ALTER TABLE jobs ADD COLUMN ${name} ${type}`);
+const rejectionColumns = new Set((await db.prepare('PRAGMA table_info(job_rejections)').all()).map(c => c.name));
+if (!rejectionColumns.has('location_eligible')) await db.exec('ALTER TABLE job_rejections ADD COLUMN location_eligible INTEGER NOT NULL DEFAULT 0');
 await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_source_key ON jobs(source_job_key) WHERE source_job_key IS NOT NULL');
+await db.exec('CREATE INDEX IF NOT EXISTS idx_jobs_city ON jobs(city_id, city_priority)');
+await db.exec('CREATE INDEX IF NOT EXISTS idx_schedule_runs_started ON schedule_runs(started_at DESC)');
+const cityMigration = await db.prepare("SELECT id FROM settings_log WHERE setting_key = 'migration:city-settings-v1' LIMIT 1").get();
+if (!cityMigration) {
+  const configuredCities = (await db.prepare('SELECT id, name, aliases, priority FROM settings_cities').all())
+    .flatMap(city => [city.name, ...JSON.parse(city.aliases || '[]')].map(alias => ({ ...city, alias })))
+    .sort((a, b) => b.alias.length - a.alias.length || a.priority - b.priority);
+  const updateJobCity = db.prepare('UPDATE jobs SET city_id = ?, city_priority = ? WHERE id = ?');
+  const existingJobs = await db.prepare('SELECT id, location, is_remote FROM jobs').all();
+  for (const job of existingJobs) {
+    const text = String(job.location || '').toLowerCase();
+    const city = configuredCities.find(item => text.includes(item.alias.toLowerCase()));
+    await updateJobCity.run(job.is_remote ? 'remote' : city?.id || null, city?.priority || 0, job.id);
+  }
+  const updateRejectedCity = db.prepare('UPDATE job_rejections SET location_eligible = ? WHERE id = ?');
+  const rejectedJobs = await db.prepare("SELECT id, location FROM job_rejections WHERE lower(reason) LIKE '%location%'").all();
+  for (const rejection of rejectedJobs) {
+    const text = String(rejection.location || '').toLowerCase();
+    const city = configuredCities.find(item => text.includes(item.alias.toLowerCase()));
+    await updateRejectedCity.run(city ? 1 : 0, rejection.id);
+  }
+  await db.prepare(`INSERT INTO settings_log (setting_key, old_value, new_value, created_at)
+    VALUES ('migration:city-settings-v1', NULL, ?, datetime('now'))`)
+    .run(JSON.stringify({ jobsChecked: existingJobs.length, locationRejectionsChecked: rejectedJobs.length }));
+}
 await db.exec(`
   UPDATE jobs SET
     first_seen_at = COALESCE(first_seen_at, discovered_at),
@@ -217,7 +305,7 @@ const dbService = {
   async getJobRejections({ runId, reason, limit = 100 } = {}) {
     await ready;
     return db.prepare(`SELECT id, run_id, source, company_name, title, location, job_url,
-      reason, track, posted_at, recorded_at FROM job_rejections
+      reason, track, posted_at, location_eligible, recorded_at FROM job_rejections
       WHERE (? IS NULL OR run_id = ?) AND (? IS NULL OR reason LIKE ?)
       ORDER BY recorded_at DESC, id DESC LIMIT ?`).all(
       runId || null, runId || null, reason || null, reason ? `%${reason}%` : null, limit);
@@ -237,10 +325,12 @@ const dbService = {
     await db.prepare(`UPDATE jobs SET source_job_id=?, source_job_key=?, match_quality=?, match_reasons=?,
       required_qualifications=?, preferred_qualifications=?, availability=?, verified_at=COALESCE(?,verified_at),
       description_snippet=CASE WHEN ? != '' THEN ? ELSE description_snippet END,
-      experience_level=COALESCE(?,experience_level), match_score=COALESCE(?,match_score) WHERE id=?`).run(
+      experience_level=COALESCE(?,experience_level), match_score=COALESCE(?,match_score),
+      city_id=COALESCE(?,city_id), city_priority=CASE WHEN ? > 0 THEN ? ELSE city_priority END WHERE id=?`).run(
       key.sourceJobId, key.sourceJobKey, job.matchQuality || 'possible', JSON.stringify(job.matchReasons || []),
       job.requiredQualifications || '', job.preferredQualifications || '', job.availability || 'unknown', job.verifiedAt || null,
-      job.snippet || '', job.snippet || '', job.experienceLevel || null, job.matchScore ?? null, id);
+      job.snippet || '', job.snippet || '', job.experienceLevel || null, job.matchScore ?? null,
+      job.cityId || job.normalizedCityId || null, Number(job.cityPriority) || 0, Number(job.cityPriority) || 0, id);
     const postedAt = job.postedAt || job.postedDate || null;
     const firstSeenAt = job.firstSeenAt || new Date().toISOString();
     const bucket = job.freshnessBucket || (postedAt ? freshness.freshnessBucket(postedAt) : '');
@@ -270,11 +360,12 @@ const dbService = {
           fingerprint, company_name, title, location, is_remote,
           job_url, source, tier, tech_stack, experience_level,
           salary_range, description_snippet, match_score, status, posted_at,
-          freshness_bucket, posted_estimated, first_seen_at, track, fit_label, skill_gaps
+          freshness_bucket, posted_estimated, first_seen_at, track, fit_label, skill_gaps,
+          city_id, city_priority
         ) VALUES (
           ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
       `);
 
@@ -301,7 +392,9 @@ const dbService = {
         firstSeenAt,
         jobData.track || 'fullstack',
         jobData.label || jobData.fitLabel || 'good fit',
-        JSON.stringify(jobData.skillGaps || [])
+        JSON.stringify(jobData.skillGaps || []),
+        jobData.cityId || jobData.normalizedCityId || null,
+        Number(jobData.cityPriority) || 0
       );
 
       const info = jobDetails(jobData);
@@ -326,9 +419,12 @@ const dbService = {
     return !!row;
   },
 
-  async getJobs({ limit = 50, offset = 0, status, search, remoteOnly, tier, location, stack, role, sortBy = 'freshness', order, minScore, age, freshDays = 3, freshnessBucket, track, fitLabel, company, cities = [], workModes = [], salaryMin, salaryMax, salaryCurrency, salaryPeriod, includeUnknownSalary = true, savedOnly, matchQuality, source } = {}) {
+  async getJobs({ limit = 50, offset = 0, status, search, remoteOnly, tier, location, stack, role, sortBy = 'freshness', order, minScore, age, freshDays = 3, freshnessBucket, track, fitLabel, company, cities = [], workModes = [], salaryMin, salaryMax, salaryCurrency, salaryPeriod, includeUnknownSalary = true, savedOnly, matchQuality, source, includeDisabledCities = false } = {}) {
     let query = "SELECT * FROM jobs WHERE (match_quality != 'excluded' OR saved = 1 OR status != 'new') AND (availability != 'closed' OR saved = 1 OR status != 'new')";
     const params = [];
+    if (!includeDisabledCities) {
+      query += " AND (city_id IS NULL OR city_id = 'remote' OR EXISTS (SELECT 1 FROM settings_cities c WHERE c.id = jobs.city_id AND c.enabled = 1))";
+    }
 
     if (age === 'recent' || age === 'older') {
       query += ` AND COALESCE(datetime(posted_at), datetime(discovered_at)) ${age === 'recent' ? '>=' : '<'} datetime('now', ?)`;
@@ -353,9 +449,22 @@ const dbService = {
     if (company) { query += ' AND company_name = ?'; params.push(company); }
     if (savedOnly) query += ' AND saved = 1';
     if (cities.length) {
-      const aliases = { bengaluru: ['bengaluru','bangalore'], bangalore: ['bengaluru','bangalore'], mumbai: ['mumbai','navi mumbai','thane'], delhi: ['delhi','noida','gurgaon','gurugram','ncr'], gurgaon: ['gurgaon','gurugram'] };
-      const values = cities.flatMap(city => aliases[city.toLowerCase()] || [city]);
-      query += ' AND (' + values.map(() => 'LOWER(location) LIKE ?').join(' OR ') + ')'; params.push(...values.map(v => `%${v.toLowerCase()}%`));
+      const configured = await db.prepare('SELECT id, name, aliases FROM settings_cities').all();
+      const values = [];
+      const ids = [];
+      for (const requested of cities) {
+        const key = String(requested).toLowerCase();
+        const city = configured.find(item => item.id.toLowerCase() === key || item.name.toLowerCase() === key ||
+          JSON.parse(item.aliases || '[]').some(alias => alias.toLowerCase() === key));
+        if (city) {
+          ids.push(city.id);
+          values.push(city.name, ...JSON.parse(city.aliases || '[]'));
+        } else values.push(requested);
+      }
+      const clauses = values.map(() => 'instr(LOWER(location), LOWER(?)) > 0');
+      params.push(...values.map(value => String(value).toLowerCase()));
+      for (const id of [...new Set(ids)]) { clauses.push('city_id = ?'); params.push(id); }
+      query += ' AND (' + clauses.join(' OR ') + ')';
     }
     if (workModes.length) { query += ' AND work_mode IN (' + workModes.map(() => '?').join(',') + ')'; params.push(...workModes); }
     if (salaryMin != null || salaryMax != null) {
@@ -383,15 +492,19 @@ const dbService = {
     if (location && location !== 'all') {
       if (location === 'remote') {
         query += ' AND is_remote = 1';
-      } else if (location === 'mumbai') {
-        query += " AND (location LIKE '%mumbai%' OR location LIKE '%thane%')";
-      } else if (location === 'delhi') {
-        query += " AND (location LIKE '%delhi%' OR location LIKE '%noida%' OR location LIKE '%gurgaon%' OR location LIKE '%ncr%')";
-      } else if (location === 'bengaluru') {
-        query += " AND (location LIKE '%bengaluru%' OR location LIKE '%bangalore%')";
       } else {
-        query += " AND location LIKE ?";
-        params.push(`%${location}%`);
+        const configured = await db.prepare('SELECT id, name, aliases FROM settings_cities').all();
+        const key = String(location).toLowerCase();
+        const city = configured.find(item => item.id.toLowerCase() === key || item.name.toLowerCase() === key ||
+          JSON.parse(item.aliases || '[]').some(alias => alias.toLowerCase() === key));
+        if (city) {
+          const aliases = [...new Set([city.name, ...JSON.parse(city.aliases || '[]')])];
+          query += ' AND (' + aliases.map(() => 'instr(LOWER(location), LOWER(?)) > 0').join(' OR ') + ' OR city_id = ?)';
+          params.push(...aliases.map(value => value.toLowerCase()), city.id);
+        } else {
+          query += ' AND instr(LOWER(location), LOWER(?)) > 0';
+          params.push(String(location).toLowerCase());
+        }
       }
     }
     if (stack && stack !== 'all') {

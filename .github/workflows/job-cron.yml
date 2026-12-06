@@ -1,8 +1,14 @@
 name: Job discovery
 on:
   schedule:
-    - cron: '0 */2 * * *'
+    - cron: '*/30 * * * *'
   workflow_dispatch:
+    inputs:
+      force:
+        description: Run now even if the configured interval is not due
+        required: false
+        default: true
+        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -19,9 +25,18 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --omit=dev
-      - run: node src/scrapers/manualPoll.js
+      - name: Check database-backed scan schedule
+        id: schedule
+        run: npm run schedule:gate
         env:
-          SCAN_FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+          FORCE_SCAN: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+      - name: Run API and career-feed scan
+        if: steps.schedule.outputs.run == 'true'
+        run: node src/scrapers/manualPoll.js
+        env:
+          SCAN_FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}

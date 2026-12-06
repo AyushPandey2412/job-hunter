@@ -21,7 +21,7 @@ class ScraperCoordinator {
   /**
    * Evaluates, dedupes, saves and alerts for a batch of discovered jobs
    */
-  async processJobBatch(jobs, stats, discoveredList) {
+  async processJobBatch(jobs, stats, discoveredList, allowedTiers) {
     if (!Array.isArray(jobs) || jobs.length === 0) return;
     stats.totalChecked += jobs.length;
     stats.duplicates ??= 0;
@@ -36,9 +36,12 @@ class ScraperCoordinator {
       job.postedEstimated = job.postedEstimated === true || !parsedPostedAt;
       job.postedAt = parsedPostedAt || firstSeenAt;
       job.freshnessBucket = freshness.freshnessBucket(job.postedAt) || 'expired';
+      if (allowedTiers && !allowedTiers.includes(job.freshnessBucket)) continue;
       const evaluation = filterService.assess(job);
       job.matchQuality = evaluation.matchQuality;
       job.matchReasons = evaluation.matchReasons;
+      job.cityId = evaluation.cityId;
+      job.cityPriority = evaluation.cityPriority;
       job.experienceLevel = evaluation.experienceLevel;
       job.matchScore = evaluation.score;
       job.track = evaluation.track || 'fullstack';
@@ -105,7 +108,7 @@ class ScraperCoordinator {
   /**
    * Runs a complete polling cycle across all active ATS, Enterprise & Hub endpoints
    */
-  async runCycle() {
+  async runCycle({ tiers } = {}) {
     if (this.isPolling) {
       console.log('⏳ Polling cycle already in progress, skipping duplicate run.');
       return { status: 'already_running' };
@@ -116,6 +119,7 @@ class ScraperCoordinator {
     const started = Date.now();
     try {
       await require('../services/preferences').ready;
+      await require('../services/citySettings').ready();
       await dbService.recomputeFreshness();
       const config = require('../config');
       const configMap = new Map(config.companies.map(c => [c.token, c]));
@@ -126,6 +130,7 @@ class ScraperCoordinator {
         microsoft: require('./microsoft'), google: require('./google'), oracle: require('./oracle'), sap: require('./sap') };
       const stats = { totalChecked: 0, newFound: 0, alertsSent: 0 };
       const discoveredJobs = [], sources = [];
+      const selectedTiers = Array.isArray(tiers) ? [...new Set(tiers)] : null;
       const targets = companies.map(row => {
         const company = { ...row, ...configMap.get(row.token) };
         return { name: company.name, company, adapter: adapters[company.ats_type] };
@@ -144,7 +149,7 @@ class ScraperCoordinator {
           source.status = source.warnings.length ? (result.jobs?.length ? 'partial' : 'error') : result.modified === false ? 'unchanged' : 'ok';
           source.totalAvailable = result.totalAvailable ?? result.jobs?.length ?? 0;
           source.truncated = !!result.truncated;
-          await this.processJobBatch(result.jobs, source, discoveredJobs);
+          await this.processJobBatch(result.jobs, source, discoveredJobs, selectedTiers);
           // Commit source validators only after jobs have been processed successfully.
           if (result.etag) await dbService.updateCompanyEtag(target.name, result.etag);
         } catch (error) {
@@ -159,6 +164,7 @@ class ScraperCoordinator {
         console.log('[Discovery] ' + target.name + ': ' + source.status + ', checked ' + source.totalChecked + ', new ' + source.newFound + ', rejected ' + (source.rejected || 0));
       }
       const report = { startedAt, completedAt: new Date().toISOString(), sources,
+        tiers: selectedTiers,
         totalJobsChecked: stats.totalChecked, newJobsFound: stats.newFound,
         failedSources: sources.filter(source => ['error', 'partial'].includes(source.status)).length };
       await require('../services/scanReport').save(report);

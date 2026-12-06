@@ -10,7 +10,7 @@
       "name": "core",
       "searchDays": 7,
       "keywords": [
-        "node.js developer", "nodejs developer", "react developer", "reactjs developer",
+        "node.js developer", "nodejs developer", "node js developer", "react developer", "reactjs developer",
         "next.js developer", "full stack developer", "fullstack developer", "full stack engineer",
         "mern developer", "mern stack developer", "backend developer node",
         "backend engineer node.js", "frontend developer react", "frontend engineer react",
@@ -64,7 +64,6 @@
       ]
     }
   ],
-  "locations": ["Mumbai", "Navi Mumbai", "Thane"],
   "remoteLocation": "remote India",
   "maxPagesPerQuery": 3,
   "maxJobsPerSitePerPass": 45,

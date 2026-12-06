@@ -52,6 +52,6 @@ test('scraped AI jobs retain track, freshness and learning gaps in normalization
 });
 
 test('top-job safety check rejects foreign-only remote locations', () => {
-  assert.equal(topJobsLocationSafety([{ normalizedLocation: 'Mumbai' }, { normalizedLocation: 'India-remote' }]), true);
+  assert.equal(topJobsLocationSafety([{ normalizedLocation: 'Mumbai', location: 'Mumbai' }, { normalizedLocation: 'India-remote', location: 'Remote India', isRemote: true }]), true);
   assert.equal(topJobsLocationSafety([{ normalizedLocation: 'United States remote' }]), false);
 });

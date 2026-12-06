@@ -5,13 +5,15 @@ class EnterpriseIndiaScraper {
   /**
    * Fetches real-time 0-3 years experience developer jobs for
    * Indian & Global giants (TCS, Accenture, Tata Motors, Infosys, Wipro, Cognizant, HCL).
-   * Rotates key hub locations: Bengaluru, Mumbai, Hyderabad, Noida/Delhi NCR.
+   * Selects an enabled city using the database-backed priority order.
    * Uses clean HTTP guest feeds with strict level parameter f_E=1,2,3 (Internship, Entry Level 0-2 yrs, Associate 1-3 yrs).
    */
   async fetchJobs(company) {
-    const configured = require('../config').filters.targetLocations.filter(city => city !== 'remote');
+    const configured = require('../services/citySettings').getEnabled();
     const locationsToScan = configured.length ? configured : ['India'];
-    const chosenLoc = locationsToScan[Math.floor(Math.random() * locationsToScan.length)];
+    const companyIndex = [...String(company.token || company.name)].reduce((sum, char) => sum + char.charCodeAt(0), 0);
+    const selectedCity = configured.length ? configured[companyIndex % configured.length] : null;
+    const chosenLoc = selectedCity?.name || locationsToScan[0];
     const query = `${company.name} developer`;
 
     // f_E=1,2,3 filters specifically for: Internship, Entry Level (0-2 Yrs), Associate (1-3 Yrs)

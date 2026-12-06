@@ -4,6 +4,7 @@ const db = require('./db/database');
 const preferences = require('./services/preferences');
 const details = require('./services/jobDetails');
 const filter = require('./services/filterService');
+const citySettings = require('./services/citySettings');
 const app = require('./server/app');
 const scheduler = require('./services/scheduler');
 (async () => {
@@ -14,6 +15,8 @@ await insert('inr', { workplaceType: 'hybrid', salaryData: { min: 600000, max: 1
 await insert('usd', { salaryData: { min: 100000, max: 150000, currency: 'USD', interval: 'year' } });
 await insert('monthly', { salaryData: { min: 60000, max: 100000, currency: 'INR', interval: 'month' } });
 await insert('unknown', { location: 'Bangalore' });
+await citySettings.ready();
+await citySettings.save([...citySettings.getAll(), { id: 'bengaluru', name: 'Bengaluru', aliases: ['Bangalore'], priority: 40, enabled: true }]);
 const range = { salaryMin: 800000, salaryMax: 1500000, salaryCurrency: 'INR', salaryPeriod: 'year', includeUnknownSalary: false };
 assert.equal((await db.getJobs(range)).length, 1);
 assert.equal((await db.getJobs({ ...range, includeUnknownSalary: true })).length, 2);

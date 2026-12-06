@@ -49,6 +49,8 @@ async function run() {
     const evaluation = filter.assess(job);
     job.matchQuality = evaluation.matchQuality;
     job.matchReasons = evaluation.matchReasons;
+    job.cityId = evaluation.cityId;
+    job.cityPriority = evaluation.cityPriority;
     job.experienceLevel = row.Experience || evaluation.experienceLevel;
     job.matchScore = evaluation.score;
     job.isRemote = evaluation.isRemote;

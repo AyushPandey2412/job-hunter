@@ -29,6 +29,7 @@ coordinator.runCycle = () => new Promise(resolve => { finish = resolve; });
 (async () => {
   const first = scheduler.run();
   assert.equal((await scheduler.run()).status, 'already_running');
+  while (!finish) await new Promise(resolve => setImmediate(resolve));
   finish({ status: 'complete' }); await first;
   assert.equal(scheduler.status().running, false);
   coordinator.runCycle = async () => { throw new Error('test failure'); };

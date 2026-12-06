@@ -3,15 +3,18 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const config = require('../../config/scrape.json');
-const profile = require('../../config/profile.json');
 const filter = require('../services/filterService');
+const citySettings = require('../services/citySettings');
 const companies = require('../../config/companies.json');
 const { openBrowser } = require('./browser');
-const { createBrowserAdapter } = require('./adapters/browserAdapter');
+const { createBrowserAdapter, normalizeSearchQuery } = require('./adapters/browserAdapter');
 const publicFeeds = require('./adapters/publicFeeds');
 const freshness = require('../services/freshness');
 const axios = require('axios');
 
+const isBrowserClosedError = error => /target page, context or browser has been closed/i.test(
+  typeof error === 'string' ? error : error?.message || ''
+);
 const outputDir = path.resolve(process.env.SCRAPE_OUTPUT_DIR || 'scrape-output');
 const statePath = path.join(outputDir, 'state.json');
 const lockPath = path.join(outputDir, 'scrape.lock');
@@ -140,7 +143,7 @@ function rejectionCategory(reason) {
 }
 
 function locationQueries(siteId, siteConfig) {
-  const result = [...config.locations];
+  const result = citySettings.getEnabled().map(city => city.name);
   if (siteConfig.remoteIndiaQuery !== false && siteConfig.type === 'browser') result.push(config.remoteLocation);
   return result;
 }
@@ -206,11 +209,9 @@ function markdownReport(report) {
 }
 
 function topJobsLocationSafety(jobs) {
-  const allowedCities = profile.locations.allowedOnsiteCities || [];
   return jobs.every(job => {
     const location = job.normalizedLocation || '';
-    if (location === 'India-remote' || allowedCities.includes(location)) return true;
-    if (allowedCities.some(city => String(job.location || '').toLowerCase().includes(city.toLowerCase()))) return true;
+    if (location === 'India-remote' || citySettings.match(job.location, true)) return true;
     const assessment = filter.assess({ ...job, postedAt: job.postedDate || job.postedAt });
     return assessment.matched && assessment.normalizedLocation === 'India-remote';
   });
@@ -335,6 +336,7 @@ async function persistJobs(db, state) {
       const added = await db.insertJob({
         fingerprint: job.fingerprint, company: job.company, title: job.title, location: job.location,
         isRemote: job.isRemote, url: job.url, source: job.source, tier: 'startup',
+        cityId: job.cityId, cityPriority: job.cityPriority,
         techStack: job.skills, experienceLevel: job.experienceLevel || job.experience || 'Experience not specified',
         salary: job.salary, snippet: job.snippet, matchScore: job.score, status: 'new',
         postedAt: job.postedDate, matchQuality: job.score >= 70 ? 'strong' : 'possible',
@@ -441,6 +443,7 @@ async function main(argv = process.argv.slice(2)) {
     if (!options.dryRun) {
       db = require('../db/database');
       await db.ready;
+      await citySettings.ready();
       await db.recomputeFreshness();
       await db.db.prepare('INSERT OR IGNORE INTO scrape_runs (id, started_at, options_json) VALUES (?, ?, ?)')
         .run(state.runId, state.startedAt, JSON.stringify(options));
@@ -482,6 +485,9 @@ async function main(argv = process.argv.slice(2)) {
         });
         return;
       }
+      job.cityId = evaluation.cityId;
+      job.cityPriority = evaluation.cityPriority;
+      job.normalizedLocation = evaluation.normalizedLocation;
       stats.passed++;
       state.totalPassed++;
       const previous = state.jobs[key];
@@ -522,12 +528,15 @@ async function main(argv = process.argv.slice(2)) {
           ? 'Complete verification manually in Chrome, then rerun this site.'
           : /broken selector/i.test(reason)
             ? 'Inspect scrape-output/debug, update config/scrape.json selectors, then rerun this site.'
+            : isBrowserClosedError(reason)
+              ? 'Keep the scraper Chrome window open until the scan finishes, and ensure its profile is not in use by another process.'
             : 'Check network/API credentials and rerun this site.';
       state.skipped.push({ site, pass, reason, action });
     };
 
     const siteBlocked = new Map();
     const skippedRetry = new Map();
+    let browserUnavailableReason = '';
     const detailBudgets = new Map();
     const getDetailBudget = (passId, siteId) => {
       const key = `${passId}:${siteId}`;
@@ -550,13 +559,26 @@ async function main(argv = process.argv.slice(2)) {
 
     const processBrowserTask = async ({ siteId, pass, keyword, location, pageNumber, adapter, company, force = false }) => {
       const passId = pass.id;
-      const key = makeTaskKey(passId, siteId, keyword, location, pageNumber);
+      const query = normalizeSearchQuery(keyword);
+      const key = makeTaskKey(passId, siteId, query, location, pageNumber);
       const stats = ensureStats(state, passId, siteId);
       if (completed.has(key) && force) {
         completed.delete(key);
         state.completed = state.completed.filter(value => value !== key);
       }
       if (completed.has(key) && !force) return;
+      if (browserUnavailableReason) {
+        const reason = `Browser session closed; remaining portal searches were skipped. ${browserUnavailableReason}`;
+        if (!stats.errors.includes(reason)) stats.errors.push(reason);
+        if (!state.skipped.some(item => item.site === siteId && item.pass === passId && item.reason === reason)) {
+          addSkipped(siteId, passId, reason);
+        }
+        completed.add(key);
+        if (!state.completed.includes(key)) state.completed.push(key);
+        await saveState(state);
+        await logProgress(`[${passId}/${siteId}] skipped: ${reason}`);
+        return;
+      }
       if (siteBlocked.has(siteId)) {
         stats.errors.push(siteBlocked.get(siteId));
         completed.add(key);
@@ -577,19 +599,20 @@ async function main(argv = process.argv.slice(2)) {
       }
       const before = { found: stats.found, passed: stats.passed, new: stats.new };
       const searchStarted = Date.now();
-      await logProgress(`[${passId}/${siteId}] search started: "${keyword}" | ${location} | page ${pageNumber}`);
+      await logProgress(`[${passId}/${siteId}] search started: "${query}" | ${location} | page ${pageNumber}`);
       await waitForBrowserStart(siteId);
-      const page = await context.newPage();
+      let page;
       try {
+        page = await context.newPage();
         const result = company
           ? await adapter.fetchCompany(page, company, getDetailBudget(passId, siteId))
-          : await adapter.fetch(page, keyword, location, pageNumber, getDetailBudget(passId, siteId), pass.freshnessDays);
+          : await adapter.fetch(page, query, location, pageNumber, getDetailBudget(passId, siteId), pass.freshnessDays);
         if (result.skipped) {
           console.warn(`[${company?.name || siteId}] ${result.skipped}`);
           stats.errors.push(result.skipped);
           addSkipped(company?.name || siteId, passId, result.skipped);
           siteBlocked.set(siteId, result.skipped);
-          skippedRetry.set(siteId, { siteId, pass, keyword, location, pageNumber, adapter, company });
+          skippedRetry.set(siteId, { siteId, pass, keyword: query, location, pageNumber, adapter, company });
         } else {
           if (!result.jobs.length) stats.empty = true;
           const siteConfig = config.sites[siteId];
@@ -604,19 +627,30 @@ async function main(argv = process.argv.slice(2)) {
           stats.errors.push('HTTP 429 after backoff');
           addSkipped(siteId, passId, 'HTTP 429 after backoff');
           siteBlocked.set(siteId, 'HTTP 429 after backoff');
-          skippedRetry.set(siteId, { siteId, pass, keyword, location, pageNumber, adapter, company });
+          skippedRetry.set(siteId, { siteId, pass, keyword: query, location, pageNumber, adapter, company });
         } else {
           stats.errors.push(error.message);
           addSkipped(company?.name || siteId, passId, error.message);
-          skippedRetry.set(siteId, { siteId, pass, keyword, location, pageNumber, adapter, company });
+          if (isBrowserClosedError(error)) browserUnavailableReason = error.message;
+          else skippedRetry.set(siteId, { siteId, pass, keyword: query, location, pageNumber, adapter, company });
         }
       } finally {
-        await page.close();
+        if (page && !page.isClosed()) {
+          try { await page.close(); }
+          catch (error) {
+            if (!isBrowserClosedError(error)) throw error;
+            browserUnavailableReason = error.message;
+            if (!stats.errors.includes(error.message)) {
+              stats.errors.push(error.message);
+              addSkipped(company?.name || siteId, passId, error.message);
+            }
+          }
+        }
       }
       completed.add(key);
       state.completed.push(key);
       await saveState(state);
-      await logProgress(`[${passId}/${siteId}] search finished: "${keyword}" | ${location} | page ${pageNumber} | found ${stats.found - before.found}, passed ${stats.passed - before.passed}, new ${stats.new - before.new}, errors ${stats.errors.length} | ${Math.round((Date.now() - searchStarted) / 1000)}s`);
+      await logProgress(`[${passId}/${siteId}] search finished: "${query}" | ${location} | page ${pageNumber} | found ${stats.found - before.found}, passed ${stats.passed - before.passed}, new ${stats.new - before.new}, errors ${stats.errors.length} | ${Math.round((Date.now() - searchStarted) / 1000)}s`);
       await pause(config.delaysMs.actionMin, config.delaysMs.actionMax);
     };
 
@@ -679,9 +713,10 @@ async function main(argv = process.argv.slice(2)) {
 
         if (siteConfig.type === 'api') {
           const stats = ensureStats(state, pass.id, siteId);
-          for (const keyword of pass.keywords) {
+          for (const configuredKeyword of pass.keywords) {
+            const keyword = normalizeSearchQuery(configuredKeyword);
             const locationSet = siteId === 'jsearch'
-              ? [...config.locations, config.remoteLocation]
+              ? [...citySettings.getEnabled().map(city => city.name), config.remoteLocation]
               : ['Worldwide'];
             for (const location of locationSet) {
               const key = makeTaskKey(pass.id, siteId, keyword, location, 1);
@@ -849,7 +884,12 @@ async function main(argv = process.argv.slice(2)) {
     console.log(`Live log: ${report.liveLogPath}`);
     return report;
   } finally {
-    if (context) await context.close();
+    if (context) {
+      try { await context.close(); }
+      catch (error) {
+        if (!isBrowserClosedError(error)) throw error;
+      }
+    }
     await lock.close();
     await fs.unlink(lockPath).catch(error => {
       if (error.code !== 'ENOENT') console.warn(`[lock] ${error.message}`);

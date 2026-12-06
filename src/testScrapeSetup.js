@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const scrape = require('../config/scrape.json');
 const profile = require('../config/profile.json');
-const { interpolate, interpolateSearchText } = require('./scrape/adapters/browserAdapter');
+const { interpolate, interpolateSearchText, normalizeSearchQuery } = require('./scrape/adapters/browserAdapter');
 const { buildLoginUrls } = require('./scrape/login');
 const { parseArgs, runWithConcurrency } = require('./scrape/run');
 
@@ -15,19 +15,32 @@ test('scrape config exposes four keyword passes and three freshness buckets', ()
 });
 
 test('browser site templates interpolate query, location and page', () => {
-  const url = interpolate(scrape.sites.naukri.urlTemplate, 'node.js developer', 'Navi Mumbai', 2, 14);
-  assert.match(url, /node\.js%20developer/);
+  const query = 'node js developer';
+  const url = interpolate(scrape.sites.naukri.urlTemplate, query, 'Navi Mumbai', 2, 14);
+  assert.match(url, /node%20js%20developer/);
+  assert.doesNotMatch(url, /%2520/);
   assert.match(url, /navi-mumbai/);
   assert.match(url, /pageNo=2/);
   assert.match(url, /jobAge=14/);
+  assert.equal(new URL(url).searchParams.get('k'), query);
 });
 
 test('browser search boxes receive plain query and location text', () => {
-  const instahyre = interpolateSearchText(scrape.sites.instahyre.searchQueryTemplate, 'nodejs developer', 'Mumbai', 1);
-  const cutshort = interpolateSearchText(scrape.sites.cutshort.searchQueryTemplate, 'nodejs developer', 'Navi Mumbai', 1);
-  assert.equal(instahyre, 'nodejs developer');
-  assert.equal(cutshort, 'nodejs developer jobs in Navi Mumbai');
+  const query = scrape.passes[0].keywords.find(keyword => keyword === 'node js developer');
+  const instahyre = interpolateSearchText(scrape.sites.instahyre.searchQueryTemplate, query, 'Mumbai', 1);
+  const cutshort = interpolateSearchText(scrape.sites.cutshort.searchQueryTemplate, query, 'Navi Mumbai', 1);
+  assert.equal(instahyre, query);
+  assert.equal(cutshort, 'node js developer jobs in Navi Mumbai');
   assert.ok(!instahyre.includes('%20'));
+});
+
+test('all query paths normalize whitespace and decode accidental URL encoding', () => {
+  const query = '  React%2520developer   jobs ';
+  assert.equal(normalizeSearchQuery(query), 'React developer jobs');
+  assert.equal(normalizeSearchQuery('React%20developer'), 'React developer');
+  assert.match(interpolate(scrape.sites.naukri.urlTemplate, query, 'Mumbai', 1), /react%20developer%20jobs/i);
+  assert.doesNotMatch(interpolate(scrape.sites.naukri.urlTemplate, query, 'Mumbai', 1), /%25/i);
+  assert.equal(interpolateSearchText('{query}', query, 'Mumbai', 1), 'React developer jobs');
 });
 
 test('browser page offsets use per-site results-per-page', () => {
@@ -45,6 +58,7 @@ test('manual login opens configured sites in regular Chrome', () => {
   assert.equal(urls.length, 10);
   assert.ok(urls.some(url => url.startsWith('https://www.linkedin.com/jobs/')));
   assert.ok(urls.some(url => url.startsWith('https://www.naukri.com/')));
+  assert.ok(buildLoginUrls('Bengaluru').some(url => decodeURIComponent(url).toLowerCase().includes('bengaluru')));
 });
 
 test('scrape worker count is limited to one through three', () => {

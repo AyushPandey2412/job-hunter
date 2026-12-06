@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../config/scrape.json');
-const { inspectGate, isNoResultsPage, parseFixture } = require('./scrape/adapters/browserAdapter');
+const { inspectGate, isNoResultsPage, parseFixture, selectorText, selectorLink } = require('./scrape/adapters/browserAdapter');
 const feeds = require('./scrape/adapters/publicFeeds');
 
 const browserSites = [
@@ -101,4 +101,39 @@ test('explicit empty search results are not reported as broken selectors', async
   assert.equal(await isNoResultsPage(page('Sorry no result found for node.js developer')), true);
   assert.equal(await isNoResultsPage(page('Search Results 0')), true);
   assert.equal(await isNoResultsPage(page('')), false);
+});
+
+test('browser selector helpers support both Page and Locator roots', async () => {
+  const node = (text, href) => ({
+    count: async () => 1,
+    innerText: async () => text,
+    getAttribute: async name => name === 'href' ? href : null
+  });
+  const pageResult = node('Page title', '/jobs/1');
+  const page = {
+    evaluate: async () => { throw new Error('Page.evaluate must not be used for selector matching'); },
+    locator: selector => {
+      assert.equal(selector, '.job-title');
+      return { first: () => pageResult };
+    }
+  };
+  assert.equal(await selectorText(page, '.job-title'), 'Page title');
+  assert.equal(await selectorLink(page, '.job-title', 'https://jobs.example/search'), 'https://jobs.example/jobs/1');
+
+  const locatorResult = node('Root title', '/jobs/2');
+  const locator = {
+    elementHandle: async () => ({}),
+    evaluate: async (callback, selector) => callback({ matches: value => value === selector }, selector),
+    locator: () => ({ first: () => node('Nested title', '/jobs/3') }),
+    ...locatorResult
+  };
+  assert.equal(await selectorText(locator, '.job-title'), 'Root title');
+  assert.equal(await selectorLink(locator, '.job-title', 'https://jobs.example/search'), 'https://jobs.example/jobs/2');
+
+  const nestedLocator = {
+    elementHandle: async () => ({}),
+    evaluate: async () => false,
+    locator: () => ({ first: () => node('Nested title', '/jobs/3') })
+  };
+  assert.equal(await selectorText(nestedLocator, '.job-title'), 'Nested title');
 });

@@ -1,4 +1,5 @@
 const axios = require('axios');
+const citySettings = require('../services/citySettings');
 
 const cache = new Map();
 const queries = [
@@ -28,7 +29,7 @@ function normalize(row) {
 async function jsearch() {
   if (!process.env.RAPIDAPI_KEY) return [];
   const results = [];
-  for (const location of ['Mumbai', 'remote India']) {
+  for (const location of [...citySettings.getEnabled().map(city => city.name), 'remote India']) {
     for (const query of queries) {
       const key = `${location}:${query}`;
       if (cache.has(key)) { results.push(...cache.get(key)); continue; }
@@ -52,11 +53,12 @@ async function jsearch() {
 async function adzuna() {
   if (!process.env.ADZUNA_APP_ID || !process.env.ADZUNA_APP_KEY) return [];
   const results = [];
-  for (const query of queries) {
+  for (const city of citySettings.getEnabled()) {
+   for (const query of queries) {
     try {
       const response = await axios.get('https://api.adzuna.com/v1/api/jobs/in/search/1', {
         params: { app_id: process.env.ADZUNA_APP_ID, app_key: process.env.ADZUNA_APP_KEY, results_per_page: 50,
-          what: query, where: 'India', max_days_old: 7, sort_by: 'date' },
+          what: query, where: city.name, max_days_old: 7, sort_by: 'date' },
         timeout: 15000
       });
       results.push(...(response.data?.results || []).map(row => normalize({
@@ -67,6 +69,7 @@ async function adzuna() {
     } catch (error) {
       console.warn('[Adzuna]', error.response?.status || error.message);
     }
+   }
   }
   return results;
 }

@@ -6,7 +6,7 @@ Salary and work mode appear only when reported by the source. Salary filters com
 
 ## Run locally
 
-Use Node.js 24 or newer. Run `npm ci`, copy `.env.example` to `.env`, configure the Discord webhook, then run `npm start`. Open http://localhost:3000. Local scans run at the saved five- or ten-minute interval.
+Use Node.js 24 or newer. Run `npm ci`, copy `.env.example` to `.env`, configure integrations as needed, then run `npm start`. Open http://localhost:3000. City targets and scan schedules are persisted in the database and configured in the dashboard.
 
 ## Free hosted setup
 
@@ -16,6 +16,8 @@ See [deployment instructions](DEPLOYMENT.md). Vercel hosts the dashboard, Turso 
 
 - `npm test`: dashboard queries, preferences and HTTP behavior using isolated databases.
 - `npm run poll`: one scan with the current saved settings.
+- `npm run schedule:tick`: check saved due times and run any enabled local schedule once.
+- `npm run schedule:gate`: check the API schedule for a hosted workflow; it does not start a scan.
 - `npm run login`: open persistent headed Chrome tabs and sign into job sites manually.
 - `npm run scrape`: run the configured four keyword passes across 24-hour, 3-day and 7-day freshness tiers.
 - `npm run scrape:report`: print the latest scrape report.
@@ -24,7 +26,17 @@ See [deployment instructions](DEPLOYMENT.md). Vercel hosts the dashboard, Turso 
 - `npm run test:discord`: send a Discord test alert.
 - `npm run dev`: local development with automatic restart.
 
-The dashboard is search-only. It does not submit applications automatically or send outreach.
+The dashboard is search-only. It does not submit applications automatically or send outreach from scans.
+
+## City and scan settings
+
+Use **Target cities** to enable, disable, prioritize, and add city aliases. Existing job records are retained; disabled-city listings are hidden by default and can be shown with the table filter. Re-evaluation updates city metadata and marks eligible historical location rejections without deleting records. Initial cities are seeded from `config/profile.json`.
+
+Use **Scan schedule** to configure API/career-feed and local browser scans separately. API scans allow 30–120 minute intervals; browser scans allow 30–720 minutes. Each schedule has active hours, IANA timezone, weekdays, freshness tiers, pause/resume, a next-run preview, and run history. The browser schedule is disabled by default because it needs the local Chrome profile and a visible headed browser.
+
+**Scan ATS Now** lets you choose an API/career-feed scan or a headed browser-portal scan. Both save accepted matches to the same database used by the dashboard table. The dashboard refreshes on scan completion; jobs from `npm run scrape` appear after that run finishes and the table refreshes. Use **All (7d)** to include matching jobs older than 24 hours.
+
+The GitHub Actions workflow checks the database schedule every 30 minutes and only starts a scan when due. **Run workflow** defaults to a forced manual scan. Local Windows Task Scheduler setup is print-only in the dashboard; no task is installed automatically. See [docs/SETTINGS.md](docs/SETTINGS.md) for details.
 
 ## Browser scraper
 
@@ -76,7 +88,7 @@ For a listing the scraper does not cover, open its job detail page, enable Devel
 - The browser is headed so the user can see what is being read and manually complete login. CAPTCHA, OTP, login walls and paywalls are not bypassed; blocked sites are skipped and reported.
 - Close the manual-login Chrome window before running the scraper; only one Chrome process can use `.browser-profile/` at a time.
 - Selectors and public career feeds change. Reported counts may be zero when sites require login, block automated browsing, change markup, or return no matching listings. Unknown dates and salaries cannot be confidently verified.
-- The strict profile allows only Mumbai/Navi Mumbai/Thane onsite or hybrid listings and remote listings that explicitly name India/APAC/Asia/Worldwide/Anywhere/Global. Pass 3 searches a 14-day window, but the shared strict filter still rejects listings older than the profile's 7-day maximum.
+- The initial city seed allows only Mumbai/Navi Mumbai/Thane onsite or hybrid listings and remote listings that explicitly name India/APAC/Asia/Worldwide/Anywhere/Global. The database-backed city manager controls onsite targets after migration. Pass 3 searches a 14-day window, but the shared strict filter still rejects listings older than the profile's 7-day maximum.
 
 IBM and Amazon are scanned directly through their public career search feeds for India, with full descriptions and pagination (up to 5,000 listings per company per scan). Common titles such as Application Developer and Software Development Engineer map to the corresponding software role preferences. A source mentioning Java alongside React, Node or Python remains eligible unless the title specifically targets an excluded language. Jobs without stated experience are labeled as unknown.
 

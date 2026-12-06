@@ -12,8 +12,10 @@
     "check:env": "node src/checkEnv.js",
     "test:discord": "node src/testDiscord.js",
     "poll": "node src/scrapers/manualPoll.js",
+    "schedule:gate": "node src/scripts/scheduleGate.js",
+    "schedule:tick": "node src/scripts/scheduleTick.js",
     "import:jobs": "node src/scripts/importJobsCsv.js",
-    "test": "node --test src/testDashboard.js src/testPreferences.js src/testCloud.js src/testMatching.js src/testDiscovery.js src/testOutreach.js src/testProfileFilter.js src/testFreshness.js src/testImportJobsCsv.js src/testGmailAlerts.js src/testEnv.js src/testScrapeSetup.js src/testScrapeAdapters.js src/testScrapePipeline.js"
+    "test": "node --test src/testDashboard.js src/testPreferences.js src/testCitySchedule.js src/testCloud.js src/testMatching.js src/testDiscovery.js src/testOutreach.js src/testProfileFilter.js src/testFreshness.js src/testImportJobsCsv.js src/testGmailAlerts.js src/testEnv.js src/testScrapeSetup.js src/testScrapeAdapters.js src/testScrapePipeline.js"
   },
   "keywords": [
     "job-scraper",
