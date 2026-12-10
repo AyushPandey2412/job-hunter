@@ -103,6 +103,19 @@ function parseFixture(html, siteId, pageUrl = `https://fixture.invalid/${siteId}
   return jobs;
 }
 
+function parseLinkedInCardText(value, id) {
+  const lines = String(value || '').split(/\r?\n/).map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const cleanTitle = line => String(line || '').replace(/^selected,?\s*/i, '').replace(/\s*\(verified job\)$/i, '').trim();
+  const title = cleanTitle(lines[0]);
+  const repeatedTitle = lines[1] && cleanTitle(lines[1]).toLowerCase() === title.toLowerCase();
+  const metadataStart = repeatedTitle ? 2 : 1;
+  const company = lines[metadataStart] || '';
+  const location = lines[metadataStart + 1] || '';
+  const postedDate = lines.find(line => /\b(?:posted\s+)?(?:\d+\s+(?:minute|hour|day|week)s?\s+ago|yesterday|today|just now)\b/i.test(line)) || '';
+  const url = id ? `https://www.linkedin.com/jobs/view/${encodeURIComponent(id)}/` : '';
+  return { title, company, location, postedDate, url, snippet: lines.join(' ').slice(0, 600) };
+}
+
 async function selectorNode(root, selector) {
   if (!selector) return null;
   if (!root || typeof root.locator !== 'function') throw new TypeError('Expected a Playwright Page or Locator');
@@ -135,6 +148,9 @@ async function inspectGate(page) {
       /this browser or app may not be secure|browser or app may not be secure/.test(body)) {
     return 'Google sign-in rejected this automated browser';
   }
+  if (/additional verification required|troubleshooting cloudflare errors|ray id for this request/.test(body)) {
+    return 'Cloudflare verification challenge; complete it manually in Chrome before retrying';
+  }
   if (/captcha|verify you are human|prove you are human|unusual traffic|security check/.test(body)) return 'CAPTCHA or human verification';
   if (/\/(login|signin|sign-in|auth)(\/|\?|$)/.test(pageUrl) ||
       /sign in to continue|log in to continue|login to view|create an account to continue/.test(body)) return 'Login wall';
@@ -150,10 +166,98 @@ async function isNoResultsPage(page) {
 async function screenshotDebug(page, site) {
   const directory = path.resolve('scrape-output/debug');
   await fs.mkdir(directory, { recursive: true });
-  const name = `${site}-${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
-  await page.screenshot({ path: path.join(directory, name), fullPage: false }).catch(error => {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const name = `${site}-${stamp}`;
+  try {
+    if (page.isClosed()) throw new Error('page already closed');
+    await page.screenshot({ path: path.join(directory, `${name}.png`), fullPage: false });
+  } catch (error) {
     console.warn(`[${site}] debug screenshot unavailable: ${error.message}`);
+  }
+  try {
+    if (!page.isClosed()) {
+      const diagnostic = await page.evaluate(() => ({
+        url: location.href,
+        title: document.title,
+        body: (document.body?.innerText || '').slice(0, 5000),
+        jobLinks: [...document.querySelectorAll('a[href*="/jobs/view/"]')].slice(0, 12).map(a => ({ text: a.innerText, href: a.href }))
+      }));
+      await fs.writeFile(path.join(directory, `${name}.json`), JSON.stringify(diagnostic, null, 2), 'utf8');
+    }
+  } catch (error) {
+    await fs.writeFile(path.join(directory, `${name}.json`), JSON.stringify({ diagnosticError: error.message }), 'utf8');
+  }
+}
+
+async function linkedInFallbackJobs(page) {
+  const cards = await page.locator('body').evaluate(body => {
+    const scope = body.querySelector('main') || body;
+    const nodes = [...scope.querySelectorAll('button,[role="button"]')];
+    const findReactJobId = root => {
+      const stack = [root], seen = new Set();
+      let visited = 0;
+      while (stack.length && visited++ < 2500) {
+        const value = stack.pop();
+        if (!value || typeof value !== 'object' || seen.has(value)) continue;
+        seen.add(value);
+        for (const key of Object.keys(value)) {
+          const match = key.match(/JobCardFrameworkImplDismissedState[_-](\d{5,})/);
+          if (match) return match[1];
+        }
+        // React fibers contain circular links and large trees. Push unrelated
+        // fields first, then fiber parents, then props/state so props are read
+        // before traversing unrelated page state.
+        const preferred = ['memoizedProps', 'pendingProps', 'memoizedState', 'stateNode', 'props', 'children'];
+        for (const key of Object.keys(value)) {
+          if (preferred.includes(key) || key === 'return' || key === 'child' || key === 'sibling') continue;
+          const child = value[key];
+          if (child && typeof child === 'object') stack.push(child);
+        }
+        for (const key of ['sibling', 'child', 'return']) {
+          const child = value[key];
+          if (child && typeof child === 'object') stack.push(child);
+        }
+        for (const key of [...preferred].reverse()) {
+          const child = value[key];
+          if (child && typeof child === 'object') stack.push(child);
+        }
+      }
+      return '';
+    };
+    const jobIdFor = element => {
+      let node = element;
+      for (let depth = 0; node && depth < 8; depth++, node = node.parentElement) {
+        const componentKey = node.getAttribute?.('componentkey') || '';
+        const componentMatch = componentKey.match(/job-card-component-ref-(\d{5,})/i);
+        if (componentMatch) return componentMatch[1];
+        const roots = Object.keys(node).filter(key => key.startsWith('__reactFiber$') || key.startsWith('__reactProps$'))
+          .map(key => node[key]).filter(Boolean);
+        for (const root of roots) {
+          const id = findReactJobId(root);
+          if (id) return id;
+        }
+        const direct = node.getAttribute?.('data-job-id') || node.getAttribute?.('data-occludable-job-id');
+        if (direct) return direct;
+        const urn = node.getAttribute?.('data-entity-urn') || '';
+        const match = urn.match(/(?:jobPosting|job)[:(](\d{5,})/i);
+        if (match) return match[1];
+      }
+      return '';
+    };
+    const byId = new Map();
+    for (const node of nodes) {
+      const text = (node.innerText || '').trim();
+      if (text.length < 24 || text.length > 1800) continue;
+      const lines = text.split('\n').map(line => line.trim()).filter(Boolean);
+      if (lines.length < 3 || /^(?:filter by|dismiss\b|next$|previous$)/i.test(lines[0])) continue;
+      const id = jobIdFor(node);
+      if (!id) continue;
+      const previous = byId.get(id);
+      if (!previous || text.length < previous.text.length) byId.set(id, { id, text });
+    }
+    return [...byId.values()];
   });
+  return cards.map(card => parseLinkedInCardText(card.text, card.id)).filter(job => job.title && job.company && job.url);
 }
 
 async function randomDelay() {
@@ -244,9 +348,17 @@ function createBrowserAdapter(siteId) {
       const structured = await structuredJobs(page, siteId);
       const selector = site.selectors;
       const cards = page.locator(selector.card);
-      const count = await cards.count();
+      const cardCount = await cards.count();
+      let count = cardCount;
       const jobs = [...structured];
-      for (let index = 0; index < count; index++) {
+      if (siteId === 'linkedin' && count === 0 && !structured.length) {
+        const fallbackJobs = await linkedInFallbackJobs(page);
+        jobs.push(...fallbackJobs.map(row => ({ source: siteId, company: row.company, title: row.title,
+          location: row.location, experience: '', salary: '', postedDate: row.postedDate,
+          url: row.url, snippet: stripHtml(row.snippet).slice(0, 600) })));
+        count = fallbackJobs.length;
+      }
+      for (let index = 0; index < cardCount; index++) {
         const card = cards.nth(index);
         const title = await selectorText(card, selector.title);
         const company = await selectorText(card, selector.company);
@@ -257,7 +369,8 @@ function createBrowserAdapter(siteId) {
         const link = await selectorLink(card, selector.link, page.url());
         let snippet = await selectorText(card, selector.description);
         if (!title || !link) continue;
-        if ((!locationText || !experience) && detailBudget.remaining > 0) {
+        const needsFullNaukriDescription = siteId === 'naukri' && snippet.trim().length < 200;
+        if ((!locationText || !experience || needsFullNaukriDescription) && detailBudget.remaining > 0) {
           detailBudget.remaining--;
           await randomDelay();
           const detail = await page.context().newPage();
@@ -271,7 +384,10 @@ function createBrowserAdapter(siteId) {
               if (!experience) experience = detailJob?.experience || await selectorText(detail, selector.experience);
               if (!salary) salary = detailJob?.salary || await selectorText(detail, selector.salary);
               if (!postedDate) postedDate = detailJob?.postedDate || await selectorText(detail, selector.posted);
-              if (!snippet) snippet = detailJob?.snippet || await selectorText(detail, selector.description);
+              if (needsFullNaukriDescription || !snippet) {
+                const detailedSnippet = detailJob?.snippet || await selectorText(detail, selector.description);
+                if (detailedSnippet && detailedSnippet.length > snippet.length) snippet = detailedSnippet;
+              }
             }
           } finally {
             await detail.close();
@@ -285,7 +401,8 @@ function createBrowserAdapter(siteId) {
         if (await isNoResultsPage(page)) return { jobs: [], pageUrl: url };
         console.warn(`adapter broken: ${siteId}`);
         await screenshotDebug(page, siteId);
-        return { jobs: [], skipped: 'Broken selector: no cards or structured listings', pageUrl: url };
+        const diagnosticText = (await page.locator('body').innerText().catch(() => '')).slice(0, 1000).replace(/\s+/g, ' ').trim();
+        return { jobs: [], skipped: `Broken selector: no cards or structured listings${diagnosticText ? `; page says: ${diagnosticText.slice(0, 240)}` : ''}`, pageUrl: url };
       }
       return { jobs, pageUrl: url };
     },
@@ -351,4 +468,4 @@ function createBrowserAdapter(siteId) {
   };
 }
 
-module.exports = { createBrowserAdapter, collectStructured, fromStructured, inspectGate, interpolate, interpolateSearchText, isNoResultsPage, normalizeSearchQuery, parseFixture, selectorText, selectorLink };
+module.exports = { createBrowserAdapter, collectStructured, fromStructured, inspectGate, interpolate, interpolateSearchText, isNoResultsPage, linkedInFallbackJobs, normalizeSearchQuery, parseFixture, parseLinkedInCardText, selectorText, selectorLink };

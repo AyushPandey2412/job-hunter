@@ -34,9 +34,12 @@ class FilterService {
   }
 
   checkExperience(title, snippet) {
-    const text = `${title || ''} ${snippet || ''}`.toLowerCase();
+    const titleText = title || '';
+    const text = `${titleText} ${snippet || ''}`.toLowerCase();
     for (const term of profile.experience.rejectedTerms) {
-      if (includesWord(text, term)) {
+      // Seniority words in descriptions can refer to teammates or company structure;
+      // only reject them when they describe the job title itself.
+      if (includesWord(titleText, term)) {
         return { allowed: false, expLabel: 'Excluded seniority', reason: `Excluded by term: ${term}` };
       }
     }

@@ -24,7 +24,11 @@
     "Full Stack", "Frontend", "React", "Next.js", "Backend", "Node.js", "MERN",
     "CRM Developer", "Integration Engineer", "E-commerce", "Ecommerce",
     "Logistics", "Product Engineer", "Founding Engineer", "SDE-1", "Software Engineer",
-    "Software Development Engineer"
+    "Software Development Engineer", "UI Developer", "UI Engineer", "API Developer",
+    "Technical Associate", "Member of Technical Staff", "Implementation Engineer",
+    "Platform Engineer", "Automation Developer", "Web Scraping Developer",
+    "Data Pipeline Developer", "Puppeteer Developer", "Playwright Developer",
+    "Queue Worker Developer", "CRM Integration Developer"
   ],
   "aiTargetRoles": [
     "AI Engineer", "Generative AI Developer", "Gen AI Developer", "LLM Developer",
@@ -32,7 +36,9 @@
     "Python Backend Developer", "FastAPI Developer", "Django Developer", "Flask Developer",
     "Machine Learning Engineer", "AI Integration Engineer", "AI Automation Engineer",
     "AI Product Engineer", "RAG Developer", "LangChain Developer", "Chatbot Developer",
-    "AI Agent Developer", "MLOps"
+    "AI Agent Developer", "MLOps", "AI Developer", "AI Application Developer",
+    "GenAI Engineer", "AI Chatbot Developer", "Agentic AI Developer",
+    "AI Backend Developer", "Python Full Stack Developer", "Python API Developer"
   ],
   "blockedAiRoles": [
     "data entry", "ai trainer", "annotation gig", "data annotation",

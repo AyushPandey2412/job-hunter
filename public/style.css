@@ -937,6 +937,53 @@ button:disabled { opacity: .6; cursor: default; }
 .task-command { max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border-radius: 8px; background: #0f172a; color: #cbd5e1; }
 @media (max-width: 640px) { .city-manager-row, .schedule-card, .scan-options { grid-template-columns: 1fr; } .schedule-card h3, .schedule-card .schedule-days, .schedule-card .schedule-tiers, .schedule-card .settings-actions, .schedule-card .helper-text { grid-column: 1; } }
 
+/* Dashboard and scan source picker refresh */
+:root { --bg-main:#080d17; --bg-card:#101a2a; --border:#233149; --border-focus:#3a4f70; --accent-blue:#4f8cff; }
+body { background:radial-gradient(ellipse at 14% -14%,rgba(50,104,201,.19),transparent 38%),radial-gradient(ellipse at 90% 0%,rgba(22,163,148,.09),transparent 30%),var(--bg-main); }
+.app-container { max-width:1600px; padding:28px clamp(16px,3vw,44px) 48px; }
+.top-nav { gap:20px; padding:16px 20px; margin:0 0 22px; border:1px solid rgba(120,148,186,.16); border-radius:18px; background:rgba(13,22,37,.82); box-shadow:0 16px 40px rgba(0,0,0,.18); }
+.nav-actions { flex-wrap:wrap; justify-content:flex-end; }
+.btn { min-height:42px; border-radius:11px; }
+.btn-primary { background:linear-gradient(135deg,#4f8cff,#4670e8); box-shadow:0 7px 20px rgba(59,130,246,.2); }
+.btn-danger { color:#fff; background:#a83243; border-color:#d14d5f; }
+.btn-danger:hover { background:#c23d50; }
+.metric-card,.filter-section,.job-card,.discovery-report { border-color:rgba(120,148,186,.18); box-shadow:0 12px 30px rgba(0,0,0,.12); }
+.metric-card { background:linear-gradient(160deg,rgba(18,30,49,.96),rgba(13,22,37,.96)); }
+.metric-value { letter-spacing:-.04em; }
+.discovery-report { margin:0 0 20px; padding:14px 18px; border-radius:14px; background:rgba(15,25,42,.92); }
+.scan-dialog { width:min(920px,calc(100vw - 28px)); max-width:920px; max-height:calc(100dvh - 32px); overflow:auto; padding:26px; border:1px solid #2b3c57; border-radius:20px; background:#0d1727; color:var(--text-primary); box-shadow:0 32px 100px rgba(0,0,0,.68); }
+.scan-dialog::backdrop { background:rgba(3,8,16,.76); backdrop-filter:blur(5px); }
+.scan-dialog-heading,.scan-option-heading,.scan-option-heading>div { display:flex; align-items:center; }
+.scan-dialog-heading { justify-content:space-between; gap:16px; margin-bottom:6px; }
+.scan-dialog-heading h2 { margin:3px 0 0; font-size:26px; letter-spacing:-.04em; }
+.eyebrow { color:#76a7ff; font-size:10px; font-weight:800; letter-spacing:.16em; }
+.icon-button { width:36px; height:36px; border:1px solid #2a3a53; border-radius:10px; background:#152239; color:#cbd5e1; font-size:23px; cursor:pointer; }
+#scanDialogHelp { margin:8px 0 20px; max-width:760px; color:#9eacc1; }
+.scan-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.scan-option { min-width:0; display:flex; flex-direction:column; gap:15px; padding:18px; border:1px solid #283a55; border-radius:16px; background:linear-gradient(160deg,#121f33,#0f1929); }
+.scan-option-heading { justify-content:space-between; gap:12px; }
+.scan-option-heading>div { gap:12px; }
+.scan-option-heading h3 { margin:0; font-size:16px; }
+.scan-option-heading p { margin:2px 0 0; color:#91a1b8; font-size:12px; }
+.scan-type-icon { display:grid; place-items:center; width:40px; height:40px; flex:0 0 40px; border-radius:12px; }
+.api-icon { color:#80adff; background:rgba(64,125,244,.15); }
+.browser-icon { color:#7be0c1; background:rgba(26,175,135,.14); }
+.text-button { border:0; background:transparent; color:#8eb4ff; font:600 12px var(--font-sans); cursor:pointer; }
+.source-picker { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-content:start; gap:7px; max-height:260px; overflow:auto; padding:2px 4px 2px 0; scrollbar-color:#435673 transparent; }
+.source-picker[hidden], [data-select-all][hidden] { display:none; }
+.source-choice { display:flex; align-items:center; gap:9px; min-width:0; padding:9px 10px; border:1px solid rgba(120,148,186,.15); border-radius:10px; background:rgba(24,39,61,.58); color:#d8e2f0; font-size:12px; cursor:pointer; transition:border-color .15s,background .15s; }
+.source-choice:hover { border-color:#4b6c9c; background:#192b45; }
+.source-choice:has(input:checked) { border-color:#4d80d6; background:rgba(56,103,183,.22); }
+.source-choice input { accent-color:#568eff; }
+.source-loading { padding:8px; color:#91a1b8; font-size:12px; }
+.scan-run-button { width:100%; justify-content:center; margin-top:auto; }
+.scan-option>.helper-text { margin:0; color:#91a1b8; font-size:12px; }
+.scan-footer { display:flex; align-items:center; justify-content:flex-end; gap:10px; margin-top:18px; padding-top:14px; border-top:1px solid #24344c; }
+#scanDialogStatus { flex:1; min-height:1.3em; margin:0; color:#9eacc1; font-size:12px; }
+.scan-footer [hidden] { display:none; }
+@media(max-width:900px) { .top-nav { align-items:flex-start; flex-direction:column; } .nav-actions { justify-content:flex-start; } }
+@media(max-width:640px) { .app-container { padding:12px 12px 32px; } .top-nav { padding:14px; } .nav-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; gap:8px; } .nav-actions .btn { justify-content:center; padding:8px; font-size:12px; } .nav-actions #btnScanNow { grid-column:1/-1; } .scan-dialog { padding:19px 15px; } .scan-options { grid-template-columns:1fr; } .source-picker { max-height:200px; } .scan-footer { flex-wrap:wrap; } #scanDialogStatus { flex-basis:100%; } }
+
 /* Compact, consistently aligned dashboard filters. */
 .filter-bar { padding: 20px; gap: 16px; }
 .filter-bar [hidden] { display: none !important; }

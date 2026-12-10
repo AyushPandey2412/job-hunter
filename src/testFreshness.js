@@ -5,7 +5,7 @@ config.dbPath = ':memory:';
 const db = require('./db/database');
 const { parsePostedDate, freshnessBucket, compareFreshnessAndScore } = require('./services/freshness');
 
-const now = Date.parse('2026-12-05T12:00:00.000Z');
+const now = Date.now();
 
 test('posted-date parser recognizes current, relative, stale and ISO dates', () => {
   const cases = [
@@ -15,7 +15,7 @@ test('posted-date parser recognizes current, relative, stale and ISO dates', () 
     ['2 days ago', 48],
     ['5 days ago', 120],
     ['30+ days ago', 720],
-    ['2026-12-04T12:00:00.000Z', 24]
+    [new Date(now - 24 * 3600000).toISOString(), 24]
   ];
   for (const [input, expectedHours] of cases) {
     const parsed = parsePostedDate(input, now);

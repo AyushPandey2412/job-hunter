@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../config/scrape.json');
-const { inspectGate, isNoResultsPage, parseFixture, selectorText, selectorLink } = require('./scrape/adapters/browserAdapter');
+const { inspectGate, isNoResultsPage, linkedInFallbackJobs, parseFixture, parseLinkedInCardText, selectorText, selectorLink } = require('./scrape/adapters/browserAdapter');
 const feeds = require('./scrape/adapters/publicFeeds');
 
 const browserSites = [
@@ -88,12 +88,64 @@ test('schema.org JSON-LD fixture maps into normalized jobs', () => {
   assert.match(jobs[0].location, /Mumbai/);
 });
 
+test('LinkedIn result card text maps to a distinct job URL and metadata', () => {
+  const job = parseLinkedInCardText('Selected, Full Stack Engineer (Verified job)\nFull Stack Engineer\nDeloitte\nMumbai (Hybrid)\n8 hours ago\nBe an early applicant', '4498389844');
+  assert.equal(job.title, 'Full Stack Engineer');
+  assert.equal(job.company, 'Deloitte');
+  assert.equal(job.location, 'Mumbai (Hybrid)');
+  assert.equal(job.postedDate, '8 hours ago');
+  assert.equal(job.url, 'https://www.linkedin.com/jobs/view/4498389844/');
+});
+
+test('LinkedIn result parser also accepts cards without a repeated title line', () => {
+  const job = parseLinkedInCardText('Frontend Developer (Verified job)\nAcme\nMumbai (Hybrid)\nPosted 2 hours ago', '12345678');
+  assert.equal(job.title, 'Frontend Developer');
+  assert.equal(job.company, 'Acme');
+  assert.equal(job.location, 'Mumbai (Hybrid)');
+});
+
+test('LinkedIn fallback reads job IDs from the React props used by search result cards', async () => {
+  const button = {
+    innerText: 'Python Full Stack Developer\nStefanini\nMumbai Metropolitan Region\n3 hours ago',
+    __reactProps$fixture: { children: { JobCardFrameworkImplDismissedState_987654321: true } }
+  };
+  const main = { querySelectorAll: () => [button] };
+  const body = { querySelector: () => main };
+  const page = { locator: () => ({ evaluate: callback => callback(body) }) };
+  const jobs = await linkedInFallbackJobs(page);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].title, 'Python Full Stack Developer');
+  assert.equal(jobs[0].company, 'Stefanini');
+  assert.equal(jobs[0].url, 'https://www.linkedin.com/jobs/view/987654321/');
+});
+
+test('LinkedIn fallback reads job IDs from current SDUI component keys', async () => {
+  const card = {
+    innerText: 'Module Lead (Verified job)\nModule Lead\nIDfy\nMumbai Metropolitan Region (On-site)\nPosted 20 hours ago',
+    getAttribute: name => name === 'componentkey' ? 'job-card-component-ref-4480341386' : null
+  };
+  const main = { querySelectorAll: () => [card] };
+  const body = { querySelector: () => main };
+  const page = { locator: () => ({ evaluate: callback => callback(body) }) };
+  const jobs = await linkedInFallbackJobs(page);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].url, 'https://www.linkedin.com/jobs/view/4480341386/');
+});
+
 test('Google sign-in blocks are identified and are not bypassed', async () => {
   const page = {
     url: () => 'https://accounts.google.com/v3/signin/identifier',
     locator: () => ({ innerText: async () => 'This browser or app may not be secure' })
   };
   assert.equal(await inspectGate(page), 'Google sign-in rejected this automated browser');
+});
+
+test('Indeed Cloudflare verification is identified as a manual gate, not a broken selector', async () => {
+  const page = {
+    url: () => 'https://www.indeed.com/jobs?q=node.js+developer',
+    locator: () => ({ innerText: async () => 'Additional Verification Required Your Ray ID for this request is abc123 Troubleshooting Cloudflare Errors' })
+  };
+  assert.match(await inspectGate(page), /^Cloudflare verification challenge/);
 });
 
 test('explicit empty search results are not reported as broken selectors', async () => {

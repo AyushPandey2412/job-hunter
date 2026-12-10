@@ -9,11 +9,13 @@ class Scheduler {
     this.state = { running: false, lastStartedAt: null, lastCompletedAt: null, nextRunAt: null, error: null };
     this.timer = null;
     this.groupRunning = new Set();
+    this.browserChild = null;
+    this.stopping = false;
     this.onComplete = () => {};
   }
 
   status() {
-    return { ...this.state, intervalMinutes: config.pollIntervalMinutes };
+    return { ...this.state, stopping: this.stopping, intervalMinutes: config.pollIntervalMinutes };
   }
 
   isRunning(group) {
@@ -24,14 +26,14 @@ class Scheduler {
     return [...this.groupRunning];
   }
 
-  async run(force = true) {
+  async run(force = true, options = {}) {
     if (this.groupRunning.has('api_sources')) return { status: 'already_running' };
     this.groupRunning.add('api_sources');
     this.state.running = true;
     this.state.lastStartedAt = new Date().toISOString();
     this.state.error = null;
     try {
-      const result = await schedules.run('api_sources', schedule => coordinator.runCycle({ tiers: schedule.tiers }), { force });
+      const result = await schedules.run('api_sources', schedule => coordinator.runCycle({ tiers: schedule.tiers, sources: options.sources }), { force });
       if (result.status === 'skipped') return result;
       this.state.lastCompletedAt = new Date().toISOString();
       this.onComplete(result);
@@ -43,30 +45,57 @@ class Scheduler {
       coordinator.isPolling = false;
       this.groupRunning.delete('api_sources');
       this.state.running = false;
+      this.stopping = false;
     }
   }
 
-  async runBrowser(force = false) {
+  async runBrowser(force = false, options = {}) {
     if (this.groupRunning.has('browser_scraper')) return { status: 'already_running' };
     this.groupRunning.add('browser_scraper');
     try {
       return await schedules.run('browser_scraper', schedule => new Promise((resolve, reject) => {
         const script = path.resolve(__dirname, '../scrape/run.js');
-        const child = spawn(process.execPath, [script, `--tiers=${schedule.tiers.join(',')}`], {
+        const args = [script, `--tiers=${schedule.tiers.join(',')}`];
+        if (options.sites?.length) args.push(`--site=${options.sites.join(',')}`);
+        const child = spawn(process.execPath, args, {
           cwd: path.resolve(__dirname, '../..'),
           env: process.env,
-          stdio: ['ignore', 'pipe', 'pipe']
+          stdio: ['ignore', 'pipe', 'pipe', 'ipc']
         });
+        this.browserChild = child;
+        if (this.stopping) child.send({ type: 'stop-scan' }, () => {});
         child.stdout.pipe(process.stdout);
         child.stderr.pipe(process.stderr);
         child.once('error', reject);
-        child.once('close', code => code === 0
-          ? resolve({ status: 'complete' })
-          : reject(new Error(`Browser scraper exited with code ${code}`)));
+        child.once('close', (code, signal) => {
+          const wasStopping = this.stopping;
+          this.browserChild = null;
+          this.stopping = false;
+          if (wasStopping || signal === 'SIGINT') resolve({ status: 'stopped' });
+          else if (code === 0) resolve({ status: 'complete' });
+          else reject(new Error(`Browser scraper exited with code ${code}`));
+        });
       }), { force });
     } finally {
       this.groupRunning.delete('browser_scraper');
+      if (!this.browserChild) this.stopping = false;
     }
+  }
+
+  stopScan() {
+    if (this.groupRunning.has('browser_scraper')) {
+      this.stopping = true;
+      this.browserChild?.send({ type: 'stop-scan' }, error => {
+        if (error) console.warn('[Scheduler] Could not send graceful stop:', error.message);
+      });
+      return { requested: true, group: 'browser_scraper' };
+    }
+    if (this.groupRunning.has('api_sources')) {
+      this.stopping = true;
+      coordinator.requestStop?.();
+      return { requested: true, group: 'api_sources' };
+    }
+    return { requested: false };
   }
 
   async tick() {

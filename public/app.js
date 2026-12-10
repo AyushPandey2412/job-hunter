@@ -1,6 +1,6 @@
 // State
 let currentFilter = 'all';
-let currentView = '24h';
+let currentView = 'all7d';
 let gridApi;
 let requestVersion = 0;
 let currentSearch = '';
@@ -16,6 +16,7 @@ const scanDialog = document.getElementById('scanDialog');
 const scanApiButton = document.getElementById('btnRunApiScan');
 const scanBrowserButton = document.getElementById('btnRunBrowserScan');
 const scanDialogStatus = document.getElementById('scanDialogStatus');
+const btnStopScan = document.getElementById('btnStopScan');
 const companyCloud = document.getElementById('companyCloud');
 const companiesCount = document.getElementById('companiesCount');
 const resultsCount = document.getElementById('resultsCount');
@@ -276,8 +277,25 @@ function initGrid() {
         button.onclick = () => window.openRecruiter(p.data); return button;
       } },
       { headerName: 'Track', colId: 'actions', minWidth: 150, sortable: false, filter: false, cellRenderer: p => {
-        const button = document.createElement('button'); button.className = 'btn-apply'; button.textContent = p.data.status === 'applied' ? 'Applied ✓' : 'Mark applied';
-        button.disabled = p.data.status === 'applied'; button.onclick = async () => { button.disabled = true; await updateStatus(p.data.id, 'applied'); button.disabled = p.data.status === 'applied'; }; return button;
+        const button = document.createElement('button'); button.className = 'btn-apply'; button.textContent = p.data.status === 'applied' ? 'Applied ✓' : 'Easy Apply';
+        button.disabled = p.data.status === 'applied';
+        button.onclick = async () => {
+          button.disabled = true;
+          button.textContent = 'Checking…';
+          try {
+            const response = await fetch(`/api/jobs/${p.data.id}/easy-apply`, { method: 'POST' });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.error || 'Easy Apply failed.');
+            document.getElementById('feedMessage').textContent = result.message || 'Easy Apply finished.';
+            if (result.status === 'submitted') { loadJobs(); loadStats(); }
+          } catch (error) {
+            document.getElementById('feedMessage').textContent = error.message;
+          } finally {
+            button.disabled = p.data.status === 'applied';
+            if (!button.disabled) button.textContent = 'Easy Apply';
+          }
+        };
+        return button;
       } },
       { headerName: 'Feedback', colId: 'feedback', minWidth: 150, sortable: false, filter: false, cellRenderer: p => {
         const button = document.createElement('button');
@@ -337,8 +355,14 @@ function renderRejections(rejections) {
 let cloudWorkflowUrl = null;
 function updateScanControls(runningGroups = []) {
   const isRunning = runningGroups.length > 0;
-  scanApiButton.disabled = isRunning;
-  scanBrowserButton.disabled = isRunning || !!cloudWorkflowUrl;
+  const cloudApi = !!cloudWorkflowUrl;
+  document.getElementById('apiSourcePicker').hidden = cloudApi;
+  document.querySelector('[data-select-all="api"]').hidden = cloudApi;
+  document.querySelector('#apiSourcePicker').closest('.scan-option').querySelector('.scan-option-heading p').textContent = cloudApi
+    ? 'Cloud scans are started in GitHub Actions.' : 'Fast, cloud friendly sources';
+  scanApiButton.disabled = isRunning || (!cloudApi && !document.querySelector('#apiSourcePicker input:checked'));
+  scanBrowserButton.disabled = isRunning || !!cloudWorkflowUrl || !document.querySelector('#browserSourcePicker input:checked');
+  btnStopScan.hidden = !isRunning || !!cloudWorkflowUrl;
   scanApiButton.textContent = cloudWorkflowUrl ? 'Open GitHub Actions' : 'Run API scan';
   document.getElementById('browserScanAvailability').textContent = cloudWorkflowUrl
     ? 'Browser scans are available only from a local machine with the Chrome profile.'
@@ -346,24 +370,61 @@ function updateScanControls(runningGroups = []) {
 }
 
 function setupScanDialog() {
+  loadScanOptions();
   btnScanNow.addEventListener('click', () => {
     scanDialogStatus.textContent = '';
     updateScanControls([]);
     if (!scanDialog.open) scanDialog.showModal();
   });
   document.getElementById('btnCloseScanDialog').addEventListener('click', () => scanDialog.close());
+  document.getElementById('btnCloseScanDialogTop').addEventListener('click', () => scanDialog.close());
+  btnStopScan.addEventListener('click', stopScan);
+  document.querySelectorAll('[data-select-all]').forEach(button => button.addEventListener('click', () => {
+    const picker = document.getElementById(button.dataset.selectAll === 'api' ? 'apiSourcePicker' : 'browserSourcePicker');
+    const boxes = [...picker.querySelectorAll('input[type="checkbox"]')];
+    const select = boxes.some(box => !box.checked);
+    boxes.forEach(box => { box.checked = select; });
+    button.textContent = select ? 'Clear' : 'Select all';
+    updateScanControls();
+  }));
+  document.querySelectorAll('.source-picker').forEach(picker => picker.addEventListener('change', () => updateScanControls()));
   scanApiButton.addEventListener('click', () => {
     if (cloudWorkflowUrl) {
       window.open(cloudWorkflowUrl, '_blank', 'noopener,noreferrer');
       scanDialogStatus.textContent = 'Opened GitHub Actions. Choose Run workflow there to start the API scan.';
       return;
     }
-    startScan('api_sources');
+    startScan('api_sources', [...document.querySelectorAll('#apiSourcePicker input:checked')].map(input => input.value));
   });
-  scanBrowserButton.addEventListener('click', () => startScan('browser_scraper'));
+  scanBrowserButton.addEventListener('click', () => startScan('browser_scraper', [...document.querySelectorAll('#browserSourcePicker input:checked')].map(input => input.value)));
 }
 
-async function startScan(group) {
+async function loadScanOptions() {
+  try {
+    const response = await fetch('/api/scan-options');
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'Could not load scan sources');
+    renderScanSources('apiSourcePicker', result.api || []);
+    renderScanSources('browserSourcePicker', result.browser || []);
+    updateScanControls();
+  } catch (error) {
+    document.querySelectorAll('.source-picker').forEach(el => { el.textContent = error.message; });
+  }
+}
+
+function renderScanSources(containerId, sources) {
+  const container = document.getElementById(containerId);
+  container.replaceChildren();
+  for (const source of sources) {
+    const label = document.createElement('label'); label.className = 'source-choice';
+    const input = document.createElement('input'); input.type = 'checkbox'; input.value = source.id;
+    const name = document.createElement('span'); name.textContent = source.name;
+    label.append(input, name); container.append(label);
+  }
+  if (!sources.length) container.textContent = 'No sources are configured.';
+}
+
+async function startScan(group, selected) {
   const scanName = group === 'api_sources' ? 'API / career-feed' : 'Browser portal';
   updateScanControls(['starting']);
   scanDialogStatus.textContent = `Starting ${scanName.toLowerCase()} scan…`;
@@ -371,16 +432,28 @@ async function startScan(group) {
     const response = await fetch('/api/schedule/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ group })
+      body: JSON.stringify({ group, ...(group === 'api_sources' ? { sources: selected } : { sites: selected }) })
     });
     const result = await response.json();
     if (!response.ok || !result.success) throw new Error(result.error || 'Unable to start scan');
-    scanDialogStatus.textContent = `${scanName} scan started. Matching jobs will appear in the table when saved.`;
+    scanDialogStatus.textContent = `${scanName} started with ${selected.length} selected source${selected.length === 1 ? '' : 's'}.`;
     await loadScheduler();
   } catch (error) {
     scanDialogStatus.textContent = error.message;
     await loadScheduler();
   }
+}
+
+async function stopScan() {
+  btnStopScan.disabled = true;
+  scanDialogStatus.textContent = 'Requesting a safe stop…';
+  try {
+    const response = await fetch('/api/schedule/stop', { method: 'POST' });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'Could not stop scan');
+    scanDialogStatus.textContent = result.message;
+  } catch (error) { scanDialogStatus.textContent = error.message; }
+  finally { btnStopScan.disabled = false; await loadScheduler(); }
 }
 
 async function loadScheduler() {
@@ -398,6 +471,7 @@ async function loadScheduler() {
     btnScanNow.disabled = isRunning;
     scanIcon.classList.toggle('fa-spin', isRunning);
     updateScanControls(runningGroups);
+    if (state.stopping) scanDialogStatus.textContent = 'Stopping after the current request…';
   } catch {}
 }
 async function loadDiscoveryReport() {
@@ -406,7 +480,11 @@ async function loadDiscoveryReport() {
     if (!response.ok) return;
     const { report } = await response.json();
     if (!report.sources) return;
-    document.getElementById('discoverySummary').textContent = `Last scan: ${report.totalJobsChecked} listings checked · ${report.newJobsFound} new matches · ${report.failedSources} sources failed`;
+    const completedAt = Date.parse(report.completedAt || report.startedAt || '');
+    const scanAgeMs = Number.isFinite(completedAt) ? Date.now() - completedAt : Infinity;
+    const scanAge = Number.isFinite(completedAt) ? formatTimeAgo(report.completedAt || report.startedAt) : 'time unknown';
+    const staleLabel = scanAgeMs > 24 * 60 * 60 * 1000 ? ' · stale report' : '';
+    document.getElementById('discoverySummary').textContent = `Last source scan ${scanAge}${staleLabel}: ${report.totalJobsChecked || 0} listings checked · ${report.newJobsFound || 0} new matches · ${report.failedSources || 0} sources failed`;
     const container = document.getElementById('discoverySources');
     container.replaceChildren();
     for (const source of report.sources) {
@@ -616,11 +694,13 @@ function setupEventListeners() {
 // REAL-TIME SERVER-SENT EVENTS (SSE)
 // ----------------------------------------------------------------------------
 function initSSE() {
+  let liveRefreshTimer;
   if (typeof EventSource !== 'undefined') {
     const events = new EventSource('/api/stream');
     events.addEventListener('scan_started', event => {
       const { group } = JSON.parse(event.data);
       scanDialogStatus.textContent = `${group === 'browser_scraper' ? 'Browser portal' : 'API / career-feed'} scan started.`;
+      if (!liveRefreshTimer) liveRefreshTimer = setInterval(() => { loadJobs(); loadStats(); }, 10000);
       loadScheduler();
     });
     events.addEventListener('scan_completed', event => {
@@ -628,6 +708,7 @@ function initSSE() {
       if (result.status === 'failed') scanDialogStatus.textContent = `${result.group} scan failed: ${result.error || 'See server logs.'}`;
       else if (result.status === 'skipped') scanDialogStatus.textContent = `${result.group} scan was skipped (${result.reason || 'already running'}).`;
       else scanDialogStatus.textContent = `${result.group === 'browser_scraper' ? 'Browser portal' : 'API / career-feed'} scan finished. Refreshing saved jobs…`;
+      if (liveRefreshTimer) { clearInterval(liveRefreshTimer); liveRefreshTimer = null; }
       loadJobs();
       loadStats();
       loadScheduler();

@@ -5,6 +5,16 @@ const api = axios.create({ timeout: 20000, headers: { 'User-Agent': 'JobHunterSe
 let hnThread;
 let hnThreadLoaded = false;
 let hnThreadRequest;
+const rawFeedCache = new Map();
+
+async function cachedRawFeed(key, url) {
+  if (!rawFeedCache.has(key)) {
+    const request = api.get(url).then(response => response.data);
+    rawFeedCache.set(key, request);
+    request.catch(() => rawFeedCache.delete(key));
+  }
+  return rawFeedCache.get(key);
+}
 
 function clean(value) {
   return String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 600);
@@ -110,8 +120,8 @@ async function fetchHimalayas(keyword) {
 }
 
 async function fetchRemoteOk(keyword) {
-  const response = await api.get('https://remoteok.com/api');
-  return parseRemoteOk(Array.isArray(response.data) ? response.data.slice(1) : [], keyword);
+  const data = await cachedRawFeed('remoteok', 'https://remoteok.com/api');
+  return parseRemoteOk(Array.isArray(data) ? data.slice(1) : [], keyword);
 }
 
 function parseRemoteOk(rows, keyword) {
@@ -125,8 +135,8 @@ function parseRemoteOk(rows, keyword) {
 }
 
 async function fetchWwr(keyword) {
-  const response = await api.get('https://weworkremotely.com/remote-jobs.rss');
-  return parseWeWorkRemotely(response.data, keyword);
+  const xml = await cachedRawFeed('weworkremotely', 'https://weworkremotely.com/remote-jobs.rss');
+  return parseWeWorkRemotely(xml, keyword);
 }
 
 function parseWeWorkRemotely(xml, keyword) {

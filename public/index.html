@@ -45,25 +45,22 @@
     </header>
 
     <dialog id="scanDialog" class="preferences-dialog settings-dialog scan-dialog" aria-labelledby="scanDialogTitle" aria-describedby="scanDialogHelp">
-      <h2 id="scanDialogTitle">Scan ATS</h2>
-      <p id="scanDialogHelp" class="helper-text">Choose one scan type. Both save accepted matches to the same database used by this table. Browser scans need this machine's logged-in Chrome profile; `npm run scrape` results also appear here after the scraper finishes and the dashboard refreshes. Select All (7d) to include matches older than 24 hours.</p>
+      <div class="scan-dialog-heading"><div><span class="eyebrow">DISCOVERY CONTROL</span><h2 id="scanDialogTitle">Choose your sources</h2></div><button class="icon-button" id="btnCloseScanDialogTop" aria-label="Close scan dialog" type="button">×</button></div>
+      <p id="scanDialogHelp" class="helper-text">Pick the sites for this run. Results are saved into the same jobs table. A local browser scan uses your logged-in Chrome profile. Eligible one-step applications may be submitted automatically.</p>
       <div class="scan-options">
         <section class="scan-option">
-          <h3>API / career-feed scan</h3>
-          <p>Searches configured ATS APIs, public feeds, and career endpoints.</p>
-          <button class="btn btn-primary" id="btnRunApiScan" type="button">Run API scan</button>
+          <div class="scan-option-heading"><div><span class="scan-type-icon api-icon"><i class="fa-solid fa-code-branch"></i></span><div><h3>API & career feeds</h3><p>Fast, cloud friendly sources</p></div></div><button class="text-button" data-select-all="api" type="button">Select all</button></div>
+          <div class="source-picker" id="apiSourcePicker"><span class="source-loading">Loading sources…</span></div>
+          <button class="btn btn-primary scan-run-button" id="btnRunApiScan" type="button">Run selected APIs <i class="fa-solid fa-arrow-right"></i></button>
         </section>
         <section class="scan-option">
-          <h3>Browser portal scan</h3>
-          <p>Uses headed Chrome to search logged-in job portals, then stores matches in the shared jobs table.</p>
-          <button class="btn btn-primary" id="btnRunBrowserScan" type="button">Run browser scan</button>
+          <div class="scan-option-heading"><div><span class="scan-type-icon browser-icon"><i class="fa-brands fa-chrome"></i></span><div><h3>Browser portals</h3><p>Uses your signed-in browser session</p></div></div><button class="text-button" data-select-all="browser" type="button">Select all</button></div>
+          <div class="source-picker" id="browserSourcePicker"><span class="source-loading">Loading sources…</span></div>
           <p id="browserScanAvailability" class="helper-text"></p>
+          <button class="btn btn-primary scan-run-button" id="btnRunBrowserScan" type="button">Run selected portals <i class="fa-solid fa-arrow-right"></i></button>
         </section>
       </div>
-      <p id="scanDialogStatus" role="status" aria-live="polite"></p>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" id="btnCloseScanDialog" type="button">Close</button>
-      </div>
+      <div class="scan-footer"><p id="scanDialogStatus" role="status" aria-live="polite">Select at least one source to begin.</p><button class="btn btn-danger" id="btnStopScan" type="button" hidden><i class="fa-solid fa-stop"></i> Stop scan</button><button class="btn btn-secondary" id="btnCloseScanDialog" type="button">Close</button></div>
     </dialog>
 
     <details class="discovery-report" id="discoveryReport">
@@ -260,10 +257,10 @@
         </div>
 
         <div class="job-tabs" role="tablist" aria-label="Job freshness and applications">
-          <button class="job-tab active" role="tab" aria-selected="true" data-view="24h">Last 24h</button>
+          <button class="job-tab" role="tab" aria-selected="false" data-view="24h">Last 24h</button>
           <button class="job-tab" role="tab" aria-selected="false" data-view="3d">Last 3 days</button>
           <button class="job-tab" role="tab" aria-selected="false" data-view="7d">Last 7 days</button>
-          <button class="job-tab" role="tab" aria-selected="false" data-view="all7d">All (7d)</button>
+          <button class="job-tab active" role="tab" aria-selected="true" data-view="all7d">All (7d)</button>
           <button class="job-tab" role="tab" aria-selected="false" data-view="bestfit">Best fit</button>
           <button class="job-tab" role="tab" aria-selected="false" data-view="ai_python">AI / Python</button>
           <button class="job-tab" role="tab" aria-selected="false" data-view="rejected">Rejected</button>

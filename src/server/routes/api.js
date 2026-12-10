@@ -4,6 +4,20 @@ const dbService = require('../../db/database');
 const scheduler = require('../../services/scheduler');
 const citySettings = require('../../services/citySettings');
 const scheduleService = require('../../services/scheduleService');
+const portalApply = require('../../services/portalApplyService');
+async function getScanOptions() {
+  const scrapeConfig = require('../../../config/scrape.json');
+  const browser = Object.entries(scrapeConfig.sites)
+    .filter(([id, site]) => site.enabled && ['naukri','foundit','instahyre','wellfound','cutshort','hirist','internshala','glassdoor','indeed','linkedin','workatastartup','yc_jobs'].includes(id))
+    .map(([id]) => ({ id, name: id.replace(/_/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase()) }));
+  await dbService.ready;
+  const companies = await dbService.getCompanies();
+  const api = companies.filter(row => ['greenhouse','lever','ashby','workday'].includes(row.ats_type))
+    .map(row => ({ id: `company:${row.token}`, name: row.name }));
+  api.push({ id: 'api:instahyre', name: 'Instahyre' }, { id: 'api:startupHub', name: 'StartupHub' },
+    { id: 'api:aggregators', name: 'Job aggregators' }, { id: 'api:gmailAlerts', name: 'Email job alerts' });
+  return { browser, api };
+}
 scheduler.onComplete = result => broadcastEvent('scan_completed', {
   group: 'api_sources', status: result.status, newJobsFound: result.newJobsFound
 });
@@ -27,6 +41,7 @@ router.get('/scheduler', async (req, res) => {
   });
 });
 router.get('/health', async (req, res) => res.json({ success: true }));
+router.get('/scan-options', async (req, res) => res.json({ success: true, ...await getScanOptions() }));
 const preferences = require('../../services/preferences');
 router.use(async (req, res, next) => {
   try {
@@ -96,9 +111,19 @@ router.post('/schedule/run', async (req, res) => {
   if (!['api_sources', 'browser_scraper'].includes(group)) return res.status(400).json({ success: false, error: 'Choose a valid scan group' });
   if (process.env.VERCEL) return res.status(409).json({ success: false, error: 'Cloud scans run through GitHub Actions. Use Run workflow to start one.' });
   if (scheduler.isRunning()) return res.status(409).json({ success: false, error: 'A scan is already running' });
+  const selected = group === 'browser_scraper' ? req.body.sites : req.body.sources;
+  if (selected != null && (!Array.isArray(selected) || !selected.length || selected.some(value => typeof value !== 'string'))) {
+    return res.status(400).json({ success: false, error: 'Select at least one scraper to run' });
+  }
+  if (Array.isArray(selected)) {
+    const valid = group === 'browser_scraper'
+      ? new Set((await getScanOptions()).browser.map(item => item.id))
+      : new Set((await getScanOptions()).api.map(item => item.id));
+    if (selected.some(value => !valid.has(value))) return res.status(400).json({ success: false, error: 'One or more selected scrapers are not configured' });
+  }
   res.status(202).json({ success: true, message: 'Scan started in the background.' });
   broadcastEvent('scan_started', { group });
-  const task = group === 'api_sources' ? scheduler.run(true) : scheduler.runBrowser(true);
+  const task = group === 'api_sources' ? scheduler.run(true, { sources: selected }) : scheduler.runBrowser(true, { sites: selected });
   task.then(result => {
     if (group !== 'api_sources' || result.status !== 'complete') {
       broadcastEvent('scan_completed', {
@@ -110,6 +135,11 @@ router.post('/schedule/run', async (req, res) => {
       broadcastEvent('scan_completed', { group, status: 'failed', error: error.message });
       console.error(`Manual ${group} scan failed:`, error.message);
     });
+});
+router.post('/schedule/stop', (req, res) => {
+  const result = scheduler.stopScan();
+  if (!result.requested) return res.status(409).json({ success: false, error: 'No local scan is currently running' });
+  res.json({ success: true, ...result, message: 'Stop requested. The current request will finish safely before the scan exits.' });
 });
 router.use(require('./outreach'));
 router.get('/discovery-report', async (req, res) => res.json({ success: true, report: await require('../../services/scanReport').get() }));
@@ -191,6 +221,21 @@ router.get('/jobs', async (req, res) => {
 // ----------------------------------------------------------------------------
 // 2. PATCH /api/jobs/:id/status — Update job status (applied, interview, rejected)
 // ----------------------------------------------------------------------------
+router.post('/jobs/:id/easy-apply', async (req, res) => {
+  const jobId = Number(req.params.id);
+  if (!Number.isSafeInteger(jobId) || jobId < 1) return res.status(400).json({ success: false, error: 'Invalid job ID.' });
+  if (scheduler.isRunning('browser_scraper') || scheduler.isRunning('api_sources')) {
+    return res.status(409).json({ success: false, error: 'Wait for the current scan to finish before using the shared Chrome profile.' });
+  }
+  try {
+    const result = await portalApply.attempt(jobId);
+    if (result.status === 'submitted') broadcastEvent('job_status_updated', { id: jobId, status: 'applied' });
+    res.json({ success: true, ...result });
+  } catch (error) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
 router.patch('/jobs/:id/status', async (req, res) => {
   try {
     const jobId = parseInt(req.params.id, 10);

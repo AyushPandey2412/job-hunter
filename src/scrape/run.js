@@ -25,6 +25,9 @@ const browserSiteIds = [
   'internshala', 'glassdoor', 'indeed', 'linkedin', 'workatastartup', 'yc_jobs'
 ];
 const apiSiteIds = ['hn', 'remotive', 'himalayas', 'remoteok', 'weworkremotely', 'jobicy'];
+let stopRequested = false;
+process.on('SIGINT', () => { stopRequested = true; });
+process.on('message', message => { if (message?.type === 'stop-scan') stopRequested = true; });
 
 function parseArgs(argv) {
   const options = { passes: null, tiers: null, sites: null, pages: null, workers: 1, dryRun: false, resume: false };
@@ -316,45 +319,48 @@ async function postDiscordDigest(jobs) {
   }
 }
 
-async function persistJobs(db, state) {
-  await db.ready;
-  const candidates = Object.values(state.jobs);
-  for (const job of candidates) {
-    const old = await findStored(db, job, job.fingerprint);
-    let jobId;
-    if (old) {
-      jobId = old.id;
-      await db.db.prepare(`UPDATE jobs SET scrape_run_id=?, posted_at=COALESCE(?,posted_at),
+async function persistJob(db, runId, job) {
+  const old = await findStored(db, job, job.fingerprint);
+  let jobId;
+  if (old) {
+    jobId = old.id;
+    await db.db.prepare(`UPDATE jobs SET scrape_run_id=?, posted_at=COALESCE(?,posted_at),
         freshness_bucket=?, posted_estimated=?, first_seen_at=COALESCE(first_seen_at,?),
         track=?, fit_label=?, skill_gaps=?, match_score=?, match_quality=?, match_reasons=?
         WHERE id=?`).run(
-        state.runId, job.postedDate, job.freshnessBucket, job.postedEstimated ? 1 : 0,
-        job.firstSeenAt, job.track || 'fullstack', job.label || 'good fit',
-        JSON.stringify(job.skillGaps || []), job.score, job.score >= 70 ? 'strong' : 'possible',
-        JSON.stringify(job.reasons || []), jobId);
-    } else {
-      const added = await db.insertJob({
-        fingerprint: job.fingerprint, company: job.company, title: job.title, location: job.location,
-        isRemote: job.isRemote, url: job.url, source: job.source, tier: 'startup',
-        cityId: job.cityId, cityPriority: job.cityPriority,
-        techStack: job.skills, experienceLevel: job.experienceLevel || job.experience || 'Experience not specified',
-        salary: job.salary, snippet: job.snippet, matchScore: job.score, status: 'new',
-        postedAt: job.postedDate, matchQuality: job.score >= 70 ? 'strong' : 'possible',
-        matchReasons: job.reasons, detailsComplete: !!job.snippet,
-        postedEstimated: job.postedEstimated, freshnessBucket: job.freshnessBucket,
-        firstSeenAt: job.firstSeenAt, track: job.track, label: job.label, skillGaps: job.skillGaps
-      });
-      const stored = await db.db.prepare('SELECT id, job_url FROM jobs WHERE fingerprint = ? OR job_url = ? LIMIT 1')
-        .get(job.fingerprint, job.url);
-      if (!stored) throw new Error(`Could not persist scraped job: ${job.title}`);
-      jobId = stored.id;
-      await db.db.prepare('UPDATE jobs SET scrape_run_id = ? WHERE id = ?').run(state.runId, jobId);
-      if (added) job.isNew = true;
-    }
-    for (const sourceLink of job.sourceLinks || [{ source: job.source, url: job.url }]) {
-      await db.db.prepare(`INSERT OR IGNORE INTO scrape_job_sources (run_id, job_id, source, source_url)
-        VALUES (?, ?, ?, ?)`).run(state.runId, jobId, sourceLink.source, sourceLink.url);
-    }
+      runId, job.postedDate, job.freshnessBucket, job.postedEstimated ? 1 : 0,
+      job.firstSeenAt, job.track || 'fullstack', job.label || 'good fit',
+      JSON.stringify(job.skillGaps || []), job.score, job.score >= 70 ? 'strong' : 'possible',
+      JSON.stringify(job.reasons || []), jobId);
+  } else {
+    const added = await db.insertJob({
+      fingerprint: job.fingerprint, company: job.company, title: job.title, location: job.location,
+      isRemote: job.isRemote, url: job.url, source: job.source, tier: 'startup',
+      cityId: job.cityId, cityPriority: job.cityPriority,
+      techStack: job.skills, experienceLevel: job.experienceLevel || job.experience || 'Experience not specified',
+      salary: job.salary, snippet: job.snippet, matchScore: job.score, status: 'new',
+      postedAt: job.postedDate, matchQuality: job.score >= 70 ? 'strong' : 'possible',
+      matchReasons: job.reasons, detailsComplete: !!job.snippet,
+      postedEstimated: job.postedEstimated, freshnessBucket: job.freshnessBucket,
+      firstSeenAt: job.firstSeenAt, track: job.track, label: job.label, skillGaps: job.skillGaps
+    });
+    const stored = await db.db.prepare('SELECT id, job_url FROM jobs WHERE fingerprint = ? OR job_url = ? LIMIT 1')
+      .get(job.fingerprint, job.url);
+    if (!stored) throw new Error(`Could not persist scraped job: ${job.title}`);
+    jobId = stored.id;
+    await db.db.prepare('UPDATE jobs SET scrape_run_id = ? WHERE id = ?').run(runId, jobId);
+    if (added) job.isNew = true;
+  }
+  for (const sourceLink of job.sourceLinks || [{ source: job.source, url: job.url }]) {
+    await db.db.prepare(`INSERT OR IGNORE INTO scrape_job_sources (run_id, job_id, source, source_url)
+      VALUES (?, ?, ?, ?)`).run(runId, jobId, sourceLink.source, sourceLink.url);
+  }
+}
+
+async function persistJobs(db, state) {
+  await db.ready;
+  for (const job of Object.values(state.jobs)) {
+    await persistJob(db, state.runId, job);
   }
 }
 
@@ -371,6 +377,7 @@ function siteSelection(options) {
 }
 
 async function main(argv = process.argv.slice(2)) {
+  stopRequested = false;
   const options = parseArgs(argv);
   let selectedSites = siteSelection(options);
   let selectedPasses = options.passes || config.passes.map((_pass, index) => index + 1);
@@ -457,7 +464,21 @@ async function main(argv = process.argv.slice(2)) {
     }
 
     let candidateQueue = Promise.resolve();
+    const attemptAutoApply = async (candidate, siteId) => {
+      if (!db || options.dryRun || !context || config.autoApplyEnabled === false ||
+          String(process.env.AUTO_APPLY_ENABLED || '').toLowerCase() === 'false') return;
+      try {
+        const stored = await db.db.prepare('SELECT id FROM jobs WHERE fingerprint = ? OR job_url = ? LIMIT 1')
+          .get(candidate.fingerprint, candidate.url);
+        if (!stored) throw new Error('Saved job row was not found.');
+        const result = await require('../services/portalApplyService').attempt(stored.id, { browserContext: context });
+        await logProgress(`[auto-apply/${siteId}] ${result.status}: "${candidate.title}" @ ${candidate.company} — ${result.message}`);
+      } catch (error) {
+        await logProgress(`[auto-apply/${siteId}] failed: "${candidate.title}" @ ${candidate.company} — ${error.message}`);
+      }
+    };
     const processCandidate = async (raw, siteId, passId, stats) => {
+      if (stopRequested) return;
       stats.found++;
       state.totalFound++;
       const passTrack = String(passId).endsWith('-ai_python') ? 'ai_python' : undefined;
@@ -484,6 +505,11 @@ async function main(argv = process.argv.slice(2)) {
           runId: state.runId, source: siteId, ...job,
           reason: evaluation.reason || 'Other'
         });
+        if (db && stored && (stored.fingerprint === key || stored.job_url === job.url)) {
+          await db.db.prepare(`UPDATE jobs SET match_quality='excluded', match_reasons=?
+            WHERE id=? AND status='new' AND saved=0`).run(
+            JSON.stringify([evaluation.reason || 'Rejected by profile filters']), stored.id);
+        }
         return;
       }
       job.cityId = evaluation.cityId;
@@ -500,6 +526,7 @@ async function main(argv = process.argv.slice(2)) {
           previous.sourceLinks.push({ source: job.source, url: job.url });
         }
         if (previous.source === 'jsearch' && !job.source.startsWith('jsearch')) previous.url = job.url;
+        if (db) await persistJob(db, state.runId, previous);
         return;
       }
       const candidate = scoreJob({ ...job, fingerprint: key }, raw, evaluation);
@@ -507,6 +534,8 @@ async function main(argv = process.argv.slice(2)) {
       candidate.isNew = !stored;
       candidate.skills = evaluation.matchedSkills || [];
       state.jobs[key] = candidate;
+      if (db) await persistJob(db, state.runId, candidate);
+      await attemptAutoApply(candidate, siteId);
       if (!stored) {
         stats.new++;
         state.totalNew++;
@@ -539,9 +568,13 @@ async function main(argv = process.argv.slice(2)) {
     const skippedRetry = new Map();
     let browserUnavailableReason = '';
     const detailBudgets = new Map();
-    const getDetailBudget = (passId, siteId) => {
-      const key = `${passId}:${siteId}`;
-      if (!detailBudgets.has(key)) detailBudgets.set(key, { remaining: config.maxDetailPagesPerSitePerPass });
+    const getDetailBudget = (passId, siteId, keyword, location, pageNumber) => {
+      const site = config.sites[siteId];
+      const perSearch = site?.maxDetailPagesPerQuery;
+      const key = perSearch
+        ? `${passId}:${siteId}:${normalizeSearchQuery(keyword)}:${location}:${pageNumber}`
+        : `${passId}:${siteId}`;
+      if (!detailBudgets.has(key)) detailBudgets.set(key, { remaining: perSearch || config.maxDetailPagesPerSitePerPass });
       return detailBudgets.get(key);
     };
     let lastBrowserSite = '';
@@ -581,11 +614,14 @@ async function main(argv = process.argv.slice(2)) {
         return;
       }
       if (siteBlocked.has(siteId)) {
-        stats.errors.push(siteBlocked.get(siteId));
+        const reason = siteBlocked.get(siteId);
+        if (!stats.errors.includes(reason)) stats.errors.push(reason);
+        if (!state.skipped.some(item => item.site === siteId && item.pass === passId && item.reason === reason)) {
+          addSkipped(siteId, passId, reason);
+        }
         completed.add(key);
         if (!state.completed.includes(key)) state.completed.push(key);
         await saveState(state);
-        await logProgress(`[${passId}/${siteId}] skipped: ${siteBlocked.get(siteId)}`);
         return;
       }
       if (!context) {
@@ -607,16 +643,22 @@ async function main(argv = process.argv.slice(2)) {
         page = await context.newPage();
         const result = company
           ? await adapter.fetchCompany(page, company, getDetailBudget(passId, siteId))
-          : await adapter.fetch(page, query, location, pageNumber, getDetailBudget(passId, siteId), pass.freshnessDays);
+          : await adapter.fetch(page, query, location, pageNumber,
+            getDetailBudget(passId, siteId, query, location, pageNumber), pass.freshnessDays);
         if (result.skipped) {
           console.warn(`[${company?.name || siteId}] ${result.skipped}`);
           stats.errors.push(result.skipped);
           addSkipped(company?.name || siteId, passId, result.skipped);
           siteBlocked.set(siteId, result.skipped);
-          skippedRetry.set(siteId, { siteId, pass, keyword: query, location, pageNumber, adapter, company });
+          if (!/Broken selector:|Cloudflare verification challenge|CAPTCHA or human verification|Google sign-in rejected|Login wall|Paywall or access denied/i.test(result.skipped)) {
+            skippedRetry.set(siteId, { siteId, pass, keyword: query, location, pageNumber, adapter, company });
+          }
         } else {
           if (!result.jobs.length) stats.empty = true;
-          for (const raw of result.jobs) await runCandidate(raw, siteId, passId, stats);
+          for (const raw of result.jobs) {
+            if (stopRequested) break;
+            await runCandidate(raw, siteId, passId, stats);
+          }
         }
       } catch (error) {
         const status = error.response?.status || error.status;
@@ -654,9 +696,11 @@ async function main(argv = process.argv.slice(2)) {
     };
 
     for (const tierName of selectedTiers) {
+      if (stopRequested) break;
       const tier = config.tiers.find(item => item.name === tierName);
       await logProgress(`\n=== Freshness tier ${tier.name}: last ${tier.hours}h ===`);
       for (const passNumber of selectedPasses) {
+      if (stopRequested) break;
       const configuredPass = config.passes[passNumber - 1];
       const pass = {
         ...configuredPass,
@@ -666,6 +710,7 @@ async function main(argv = process.argv.slice(2)) {
       };
       await logProgress(`\n=== Pass ${passNumber}: ${pass.name} (${tier.days}d search window) ===`);
       const processSite = async siteId => {
+        if (stopRequested) return;
         const siteConfig = config.sites[siteId];
         if (!siteConfig?.enabled || siteId === 'company_careers') return;
         if ((browserSiteIds.includes(siteId) || siteId === 'company_careers') && !context) {
@@ -698,8 +743,9 @@ async function main(argv = process.argv.slice(2)) {
           // starve all later keywords or cities.
           for (let pageNumber = 1; pageNumber <= maxPages && processed < maxRequests; pageNumber++) {
             for (const keyword of pass.keywords) {
+              if (stopRequested) break;
               for (const location of locations) {
-                if (processed >= maxRequests) break;
+                if (processed >= maxRequests || stopRequested) break;
                 const taskKey = makeTaskKey(pass.id, siteId, normalizeSearchQuery(keyword), location, pageNumber);
                 const alreadyCompleted = completed.has(taskKey);
                 await processBrowserTask({ siteId, pass, keyword, location, pageNumber, adapter });
@@ -717,16 +763,19 @@ async function main(argv = process.argv.slice(2)) {
         if (siteConfig.type === 'api') {
           const stats = ensureStats(state, pass.id, siteId);
           for (const configuredKeyword of pass.keywords) {
+            if (stopRequested) break;
             const keyword = normalizeSearchQuery(configuredKeyword);
             const locationSet = siteId === 'jsearch'
               ? [...citySettings.getEnabled().map(city => city.name), config.remoteLocation]
               : ['Worldwide'];
             for (const location of locationSet) {
+              if (stopRequested) break;
               const key = makeTaskKey(pass.id, siteId, keyword, location, 1);
               if (completed.has(key)) continue;
               const before = { found: stats.found, passed: stats.passed, new: stats.new };
               const searchStarted = Date.now();
               let fetched = 0;
+              let fetchedFromNetwork = false;
               await logProgress(`[${pass.id}/${siteId}] search started: "${keyword}" | ${location}`);
               try {
                 const searchWindow = siteId === 'jsearch'
@@ -734,6 +783,7 @@ async function main(argv = process.argv.slice(2)) {
                   : 'all';
                 const cacheKey = [siteId, searchWindow, keyword, location].join('|');
                 if (!apiResultCache.has(cacheKey)) {
+                  fetchedFromNetwork = true;
                   apiResultCache.set(cacheKey, await publicFeeds.fetch(siteId, keyword, location, { searchDays: pass.freshnessDays }));
                 }
                 const results = apiResultCache.get(cacheKey);
@@ -761,7 +811,9 @@ async function main(argv = process.argv.slice(2)) {
               state.completed.push(key);
               await saveState(state);
               await logProgress(`[${pass.id}/${siteId}] search finished: "${keyword}" | ${location} | fetched ${fetched}, found ${stats.found - before.found}, passed ${stats.passed - before.passed}, new ${stats.new - before.new}, errors ${stats.errors.length} | ${Math.round((Date.now() - searchStarted) / 1000)}s`);
-              await pause(config.delaysMs.actionMin, config.delaysMs.actionMax);
+              if (fetchedFromNetwork && !['hn', 'remoteok', 'weworkremotely'].includes(siteId)) {
+                await pause(config.delaysMs.actionMin, config.delaysMs.actionMax);
+              }
             }
           }
           stats.empty = stats.found === 0;
@@ -773,6 +825,7 @@ async function main(argv = process.argv.slice(2)) {
       const empty = Object.entries(passStats).filter(([, stats]) => stats.empty).map(([site]) => site);
       await logProgress(`Pass ${passNumber} (${tier.name}) complete: ${Object.values(passStats).reduce((sum, stats) => sum + stats.new, 0)} new; sites returning nothing: ${empty.join(', ') || 'none'}`);
       await saveState(state);
+      if (stopRequested) break;
       }
       const tierPasses = Object.entries(state.passes)
         .filter(([passId]) => passId.startsWith(`${tier.name}-`))
@@ -782,7 +835,7 @@ async function main(argv = process.argv.slice(2)) {
       await logProgress(`Freshness tier ${tier.name} complete: ${tierNew} new.`);
     }
 
-    if (selectedSites.has('company_careers')) {
+    if (!stopRequested && selectedSites.has('company_careers')) {
       const companyTier = config.tiers.find(item => item.name === selectedTiers[selectedTiers.length - 1]);
       const configuredCompanyPass = config.passes[selectedPasses[0] - 1];
       const pass = {
@@ -804,6 +857,7 @@ async function main(argv = process.argv.slice(2)) {
       const seenCompanies = new Set();
       let pageCount = 0;
       for (const company of companies) {
+        if (stopRequested) break;
         const key = makeTaskKey(pass.id, siteId, company.name, company.careersUrl, 1);
         if (completed.has(key) || seenCompanies.has(company.name)) continue;
         seenCompanies.add(company.name);
@@ -826,6 +880,7 @@ async function main(argv = process.argv.slice(2)) {
     }
 
     for (const task of skippedRetry.values()) {
+      if (stopRequested) break;
       console.log(`Retrying skipped site once: ${task.siteId}`);
       if (task.kind === 'api') {
         const stats = ensureStats(state, task.pass.id, task.siteId);
@@ -851,6 +906,7 @@ async function main(argv = process.argv.slice(2)) {
       runId: state.runId,
       startedAt: state.startedAt,
       completedAt: new Date().toISOString(),
+      status: stopRequested ? 'stopped' : 'complete',
       durationSeconds: Math.round((Date.now() - started) / 1000),
       liveLogPath: path.relative(process.cwd(), liveLogPath),
       options,

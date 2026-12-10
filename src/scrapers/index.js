@@ -16,7 +16,10 @@ const freshness = require('../services/freshness');
 class ScraperCoordinator {
   constructor() {
     this.isPolling = false;
+    this.stopRequested = false;
   }
+
+  requestStop() { this.stopRequested = true; }
 
   /**
    * Evaluates, dedupes, saves and alerts for a batch of discovered jobs
@@ -30,6 +33,7 @@ class ScraperCoordinator {
     stats.rejectedExamples ??= [];
 
     for (const job of jobs) {
+      if (this.stopRequested) break;
       const firstSeenAt = job.firstSeenAt || new Date().toISOString();
       const parsedPostedAt = freshness.parsePostedDate(job.postedAt || job.postedDate || job.createdAt);
       job.firstSeenAt = firstSeenAt;
@@ -108,13 +112,14 @@ class ScraperCoordinator {
   /**
    * Runs a complete polling cycle across all active ATS, Enterprise & Hub endpoints
    */
-  async runCycle({ tiers } = {}) {
+  async runCycle({ tiers, sources: requestedSources } = {}) {
     if (this.isPolling) {
       console.log('⏳ Polling cycle already in progress, skipping duplicate run.');
       return { status: 'already_running' };
     }
 
     this.isPolling = true;
+    this.stopRequested = false;
     const startedAt = new Date().toISOString();
     const started = Date.now();
     try {
@@ -133,13 +138,16 @@ class ScraperCoordinator {
       const selectedTiers = Array.isArray(tiers) ? [...new Set(tiers)] : null;
       const targets = companies.map(row => {
         const company = { ...row, ...configMap.get(row.token) };
-        return { name: company.name, company, adapter: adapters[company.ats_type] };
+        return { id: `company:${company.token}`, name: company.name, company, adapter: adapters[company.ats_type] };
       });
-      targets.push({ name: 'Instahyre', adapter: instahyreScraper },
-        { name: 'StartupHub', adapter: startupHubScraper },
-        { name: 'Aggregators', adapter: aggregatorApi },
-        { name: 'Gmail Job Alerts', adapter: gmailAlerts });
+      targets.push({ id: 'api:instahyre', name: 'Instahyre', adapter: instahyreScraper },
+        { id: 'api:startupHub', name: 'StartupHub', adapter: startupHubScraper },
+        { id: 'api:aggregators', name: 'Aggregators', adapter: aggregatorApi },
+        { id: 'api:gmailAlerts', name: 'Gmail Job Alerts', adapter: gmailAlerts });
+      const selectedSources = Array.isArray(requestedSources) && requestedSources.length ? new Set(requestedSources) : null;
       for (const target of targets) {
+        if (this.stopRequested) break;
+        if (selectedSources && !selectedSources.has(target.id)) continue;
         const source = { name: target.name, totalChecked: 0, newFound: 0, alertsSent: 0 };
         try {
           if (!target.adapter) throw new Error('No adapter configured');
@@ -168,9 +176,10 @@ class ScraperCoordinator {
         totalJobsChecked: stats.totalChecked, newJobsFound: stats.newFound,
         failedSources: sources.filter(source => ['error', 'partial'].includes(source.status)).length };
       await require('../services/scanReport').save(report);
-      return { status: report.failedSources ? 'partial' : 'complete', elapsedSeconds: ((Date.now() - started) / 1000).toFixed(1),
+      const status = this.stopRequested ? 'stopped' : report.failedSources ? 'partial' : 'complete';
+      return { status, elapsedSeconds: ((Date.now() - started) / 1000).toFixed(1),
         ...report, alertsSent: stats.alertsSent, discoveredJobs };
-    } finally { this.isPolling = false; }
+    } finally { this.isPolling = false; this.stopRequested = false; }
   }
 }
 
